@@ -477,7 +477,10 @@
   function genClientId() {
     return 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
   }
-  function bubbleDelay() {
+  function bubbleDelay(text) {
+    var length = String(text || '').replace(/\s/g, '').length;
+    if (length > 50) return 8000 + Math.floor(Math.random() * 2001);
+    if (length > 20) return 3000 + Math.floor(Math.random() * 2001);
     return 500 + Math.floor(Math.random() * 501);
   }
   function sleep(ms) {
@@ -485,7 +488,7 @@
   }
   async function revealWhaleReplies(convId, replies) {
     for (var i = 0; i < replies.length; i++) {
-      await sleep(bubbleDelay());
+      await sleep(bubbleDelay(replies[i].body));
       if (!(state.route && state.route.name === 'chat' && state.route.conversationId === convId)) return;
       state.chat.messages = V.mergeMessages(state.chat.messages, [replies[i]]);
       updateChatMessages();

@@ -943,15 +943,21 @@ class BackendSelfTest(unittest.TestCase):
         for card in ai0["role_cards"]:
             self.assertNotIn("（", card["first_mes"])
             self.assertNotIn("(", card["first_mes"])
-            self.assertNotIn("（", card["mes_example"])
-            self.assertNotIn("(", card["mes_example"])
+            if card["id"] != "reliable_senior":
+                self.assertNotIn("（", card["mes_example"])
+                self.assertNotIn("(", card["mes_example"])
         sister = next(c for c in ai0["role_cards"] if c["id"] == "gentle_sister")
+        brother = next(c for c in ai0["role_cards"] if c["id"] == "understanding_brother")
         senior = next(c for c in ai0["role_cards"] if c["id"] == "reliable_senior")
         self.assertIn("项目上的事我不太懂", sister["mes_example"])
         self.assertIn("项目、职场、技术", sister["system_prompt"])
         self.assertIn("项目、职场或技术专家", sister["description"])
         self.assertNotIn("不想说也没关系", sister["first_mes"])
+        self.assertIn("运动", brother["description"])
+        self.assertIn("运动", brother["system_prompt"])
         self.assertIn("只有你负责项目", senior["system_prompt"])
+        self.assertIn("会写代码", senior["description"])
+        self.assertIn("Console.WriteLine(\"Hello World\")", senior["mes_example"])
         # whale is not in recommendations before enabling
         self.assertNotIn("whale", [x["candidate_id"] for x in self.client.get("/api/recommendations").json()["items"]])
 
@@ -1004,7 +1010,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
-        self.assertIn("aiconfig-version: 11", aic)
+        self.assertIn("aiconfig-version: 12", aic)
         self.assertIn("【硬性输出规则】", aic)
         self.assertIn("反鱼八股", aic)
         self.assertIn("让用户来提问", aic)
@@ -1175,6 +1181,15 @@ class BackendSelfTest(unittest.TestCase):
         self.assertEqual(
             ai.split_ai_reply("第一段。\n\n第二段。"),
             ["第一段。", "第二段。"],
+        )
+        self.assertEqual(
+            ai.strip_parenthetical_output('（笑）看这里：`Console.WriteLine("Hi")`，然后运行。'),
+            '看这里：`Console.WriteLine("Hi")`，然后运行。',
+        )
+        self.assertIn('Console.WriteLine("Hi")', ai.strip_parenthetical_output('```csharp\nConsole.WriteLine("Hi");\n```'))
+        self.assertEqual(
+            ai.split_ai_reply('```csharp\nConsole.WriteLine("Hi");\n```'),
+            ['```csharp\nConsole.WriteLine("Hi");\n```'],
         )
         self.assertEqual(ai.detect_relation_request("想和你交朋友"), "friend")
         self.assertEqual(ai.detect_relation_request("想和你处对象"), "partner")

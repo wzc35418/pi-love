@@ -1010,7 +1010,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
-        self.assertIn("aiconfig-version: 12", aic)
+        self.assertIn("aiconfig-version: 13", aic)
         self.assertIn("【硬性输出规则】", aic)
         self.assertIn("反鱼八股", aic)
         self.assertIn("让用户来提问", aic)
@@ -1022,6 +1022,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("21–50字 1–3 秒", aic)
         self.assertIn("超过50字 3–5 秒", aic)
         self.assertIn("不要预设用户拒绝", aic)
+        self.assertIn("角色锁定：当前角色卡是「温柔大姐姐」", aic)
         self.assertNotIn("sk-test-secret", aic)
         # an old/stale aiconfig is upgraded automatically on /api/me
         aic_path.write_text("# old aiconfig without role cards\n", encoding="utf-8")
@@ -1164,6 +1165,8 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("21–50字 1–3 秒", system_text)
         self.assertIn("超过50字 3–5 秒", system_text)
         self.assertIn("不要预设用户拒绝", system_text)
+        self.assertIn("当前角色锁定", system_text)
+        self.assertIn("温柔大姐姐", system_text)
         self.assertEqual(captured["messages"][1]["content"], "第二轮消息")
         # stage directions are stripped even if the model ignores the prompt
         with mock.patch(
@@ -1190,6 +1193,14 @@ class BackendSelfTest(unittest.TestCase):
         self.assertEqual(
             ai.split_ai_reply('```csharp\nConsole.WriteLine("Hi");\n```'),
             ['```csharp\nConsole.WriteLine("Hi");\n```'],
+        )
+        self.assertIn(
+            "不是可靠的前辈",
+            ai._role_lock_guard("当前使用角色卡：温柔大姐姐（gentle_sister）"),
+        )
+        self.assertIn(
+            "直接给出具体解法",
+            ai._role_lock_guard("当前使用角色卡：可靠的前辈（reliable_senior）"),
         )
         self.assertEqual(ai.detect_relation_request("想和你交朋友"), "friend")
         self.assertEqual(ai.detect_relation_request("想和你处对象"), "partner")

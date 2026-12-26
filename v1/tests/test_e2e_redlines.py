@@ -1062,6 +1062,7 @@ class TestApiRedlines(V1Case):
         self.assertIn("你好，我是鲸鱼。", system_text)
         self.assertIn("禁止OOC", system_text)
         self.assertIn("0.5–1 秒", system_text)
+        self.assertIn("当前角色锁定", system_text)
 
         # admin-only 爽文模式 is not exposed to users; it maxes favorability and accepts proposals
         r = lin.post("/api/admin/ai-harem-mode", json={"enabled": True})

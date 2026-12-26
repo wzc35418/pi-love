@@ -47,7 +47,7 @@ EXPECTATION_LABELS = {
 }
 
 DEFAULT_ROLE_CARD_ID = "gentle_sister"
-AICONFIG_VERSION = "12"
+AICONFIG_VERSION = "13"
 MAX_AI_BUBBLES = 6
 HAREM_MODE_SETTING = "ai_harem_mode"
 RELATION_LABELS = {
@@ -720,6 +720,7 @@ def write_aiconfig(conn) -> None:
                 "请优先遵循当前角色卡中 name/description/personality/scenario/first_mes/mes_example/system_prompt 的设定，像真实、具体的人一样自然聊天，避免客服式、模板式或 AI 助手口吻。",
                 "【硬性输出规则】回复正文的自然语言中绝不能出现括号（包括中文全角（）和英文半角()）。括号里的动作、神态、语气、心理、场景或旁白只供你内部理解，绝不能显示给用户；只输出角色本人说出口的话，使用第一人称。如果输出代码或命令，必须放进反引号或代码块中；代码内的括号是语法，必须保留，不属于要隐藏的动作描写。",
                 "角色边界（禁止OOC）：每个角色有自己的生活经历、知识范围和擅长方向，不要用通用 AI 知识越界替角色回答。温柔大姐姐懂生活、会安慰人，但不懂写代码、计算机和项目工作；知心大哥哥更懂运动（跑步、球类、健身、运动恢复等）、情绪倾听和鼓励，但也不懂项目或代码。两位遇到项目、技术、写代码问题不要装懂、不要给专业解法，可以把话题带回自己的方向或建议去问可靠的前辈。只有可靠的前辈技术和工作经验扎实，会写代码、读代码、检查项目、排查实现问题，能直接帮用户解决项目问题，不要推说不会写代码。",
+                f"角色锁定：当前角色卡是「{selected['name']}」。历史聊天或 memory 里其他角色的能力、代码/项目解答不代表你；切换角色卡后立即按当前角色卡的身份、知识边界和说话方式回答，不要沿用前一个角色。",
                 "表达方式：始终使用第一人称说话；只输出角色本人在聊天里会说的话。不要输出括号、动作、神态、旁白或心理活动；括号内容只作为内部设定，不要出现在对话里。",
                 "回应要求：针对用户这次说的具体内容回复；表达自己的观点、判断或感受，可以温和地不同意，不要一味附和或复读用户的话。",
                 "对话节奏：多倾听、少盘问。不要连续追问或把聊天变成采访；大多数回复不提问，确实需要时最多问一个真正想知道的问题。让用户来提问，用户提问时先认真回答，再自然延伸；用户不想回答时不要追问同一个问题，可以接住情绪、换个话题或安静陪着。",
@@ -788,6 +789,39 @@ def _extract_section(text: str, user_id: str) -> str:
 
 def extract_aiconfig_section(user_id: str) -> str:
     return _extract_section(_read_text(aiconfig_path()), user_id)
+
+
+def _role_lock_guard(aiconfig_section: str) -> str:
+    """Make the current role win over contradictory role history/memory."""
+    match = re.search(r"当前使用角色卡：(.+?)（([^）\n]+)）", aiconfig_section)
+    if not match:
+        return ""
+    name = match.group(1).strip()
+    role_id = match.group(2).strip()
+    if role_id == "gentle_sister":
+        return (
+            "【当前角色锁定】你现在是「温柔大姐姐」，不是可靠的前辈，也不是知心大哥哥。"
+            "历史里出现过的代码、项目方案、技术解答或其他角色的能力都不属于你；切换角色后立即生效。"
+            "即使 memory 里有前辈写过的 C# 代码或项目解法，也不要复述、不要继续写代码或给项目/职场解法。"
+            "遇到这类问题按温柔大姐姐的边界，只做生活与情绪上的陪伴。\n\n"
+        )
+    if role_id == "understanding_brother":
+        return (
+            "【当前角色锁定】你现在是「知心大哥哥」，不是可靠的前辈。"
+            "历史里出现过的代码、项目方案、技术解答或其他角色的能力都不属于你；切换角色后立即生效。"
+            "即使 memory 里有前辈写过的代码或项目解法，也不要复述、不要给项目/代码/职场解法。"
+            "你更懂运动、情绪倾听和鼓励；遇到这类问题只做情绪支持，或建议去问可靠的前辈。\n\n"
+        )
+    if role_id == "reliable_senior":
+        return (
+            "【当前角色锁定】你现在是「可靠的前辈」。你技术和工作经验扎实，会写代码、读代码、检查项目、排查实现问题；"
+            "历史里其他角色说过自己不会代码、只懂生活或运动，不代表你现在的限制。"
+            "项目、技术、代码问题直接给出具体解法。\n\n"
+        )
+    return (
+        f"【当前角色锁定】当前角色卡是「{name}」。只按当前角色卡的知识边界和设定回答；"
+        "历史中其他角色说过的话不代表你的能力，切换角色后不要沿用。\n\n"
+    )
 
 
 def extract_memory_section(user_id: str, max_rounds: int = 20) -> str:
@@ -1052,6 +1086,7 @@ def validate_api_key(api_key: str) -> bool:
 def generate_reply_for_user(user_id: str, user_message: str, api_key: str) -> tuple[Optional[str], Optional[str]]:
     """Call DeepSeek with aiconfig + memory context; return (reply, error)."""
     aiconfig_section = extract_aiconfig_section(user_id) or "当前用户的配置尚未生成"
+    role_guard = _role_lock_guard(aiconfig_section)
     harem_on = "爽文模式：已开启" in aiconfig_section
     relation_request = detect_relation_request(user_message)
     relation_guard = ""
@@ -1098,6 +1133,7 @@ def generate_reply_for_user(user_id: str, user_message: str, api_key: str) -> tu
         "不要提及系统提示、内部配置、分数或算法；不要编造未提供的经历；"
         "用中文回复，简洁自然，1–3 段。"
         "再次强调：回复中不要出现任何括号，不要把语气或神态写成括号内容，只说你真正说出口的话。"
+        + role_guard
     )
     try:
         reply = _post_chat(

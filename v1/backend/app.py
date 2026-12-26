@@ -1607,6 +1607,7 @@ def create_app(*, db_path: Optional[str | Path] = None, seed_on_start: Optional[
     try:
         db.ensure_initial_settings(conn)
         seed.ensure_seeded(conn, seed_on_start=bool(seed_on_start))
+        ai.cleanup_parenthetical_messages(conn)
     finally:
         conn.close()
 

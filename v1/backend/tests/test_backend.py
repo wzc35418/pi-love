@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 import time
 import unittest
@@ -939,6 +940,11 @@ class BackendSelfTest(unittest.TestCase):
             [c["name"] for c in ai0["role_cards"][:3]],
             ["温柔大姐姐", "知心大哥哥", "可靠的前辈"],
         )
+        for card in ai0["role_cards"]:
+            self.assertNotIn("（", card["first_mes"])
+            self.assertNotIn("(", card["first_mes"])
+            self.assertNotIn("（", card["mes_example"])
+            self.assertNotIn("(", card["mes_example"])
         # whale is not in recommendations before enabling
         self.assertNotIn("whale", [x["candidate_id"] for x in self.client.get("/api/recommendations").json()["items"]])
 
@@ -991,6 +997,8 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
+        self.assertIn("aiconfig-version: 3", aic)
+        self.assertIn("【硬性输出规则】", aic)
         self.assertNotIn("sk-test-secret", aic)
         # an old/stale aiconfig is upgraded automatically on /api/me
         aic_path.write_text("# old aiconfig without role cards\n", encoding="utf-8")
@@ -1074,7 +1082,39 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("===== aiconfig =====", system_text)
         self.assertIn("===== memory.md", system_text)
         self.assertIn("你好呀，我是鲸鱼", system_text)
+        self.assertIn("第一人称", system_text)
+        self.assertIn("不要输出括号", system_text)
+        self.assertIn("表达自己的观点", system_text)
+        self.assertIn("不要追问同一个问题", system_text)
         self.assertEqual(captured["messages"][1]["content"], "第二轮消息")
+        # stage directions are stripped even if the model ignores the prompt
+        with mock.patch(
+            "v1.backend.ai._post_chat",
+            return_value="（轻轻歪了歪头）你好呀，今天怎么样？\n（笑）我挺想你的。",
+        ):
+            reply, err = ai.generate_reply_for_user("lin", "你好", "sk-test-secret")
+        self.assertIsNone(err)
+        self.assertEqual(reply, "你好呀，今天怎么样？\n我挺想你的。")
+        legacy = sqlite3.connect(":memory:")
+        legacy.row_factory = sqlite3.Row
+        legacy.execute("CREATE TABLE messages (id TEXT PRIMARY KEY, body TEXT, sender_id TEXT)")
+        legacy.execute(
+            "INSERT INTO messages (id, body, sender_id) VALUES (?, ?, ?)",
+            ("m_old_ai", "（轻轻笑了）你好。", ai.WHALE_USER_ID),
+        )
+        legacy.execute(
+            "INSERT INTO messages (id, body, sender_id) VALUES (?, ?, ?)",
+            ("m_old_user", "（用户原话）你好。", "lin"),
+        )
+        self.assertEqual(ai.cleanup_parenthetical_messages(legacy), 1)
+        self.assertEqual(
+            legacy.execute("SELECT body FROM messages WHERE id = 'm_old_ai'").fetchone()["body"],
+            "你好。",
+        )
+        self.assertEqual(
+            legacy.execute("SELECT body FROM messages WHERE id = 'm_old_user'").fetchone()["body"],
+            "（用户原话）你好。",
+        )
 
         # export / clear (current user only) / import external memory
         r = self.client.get("/api/me/ai/memory")

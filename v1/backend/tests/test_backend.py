@@ -997,8 +997,12 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
-        self.assertIn("aiconfig-version: 3", aic)
+        self.assertIn("aiconfig-version: 4", aic)
         self.assertIn("【硬性输出规则】", aic)
+        self.assertIn("反鱼八股", aic)
+        self.assertIn("让用户来提问", aic)
+        self.assertIn("多倾听、少盘问", aic)
+        self.assertIn("这句话稳", aic)
         self.assertNotIn("sk-test-secret", aic)
         # an old/stale aiconfig is upgraded automatically on /api/me
         aic_path.write_text("# old aiconfig without role cards\n", encoding="utf-8")
@@ -1086,6 +1090,9 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("不要输出括号", system_text)
         self.assertIn("表达自己的观点", system_text)
         self.assertIn("不要追问同一个问题", system_text)
+        self.assertIn("反鱼八股", system_text)
+        self.assertIn("让用户来提问", system_text)
+        self.assertIn("认同或不认同", system_text)
         self.assertEqual(captured["messages"][1]["content"], "第二轮消息")
         # stage directions are stripped even if the model ignores the prompt
         with mock.patch(

@@ -64,10 +64,11 @@ class TestFrontendStatic(unittest.TestCase):
                 continue
             self.assertTrue(ref.startswith("/"), f"index.html ref should be root-relative local path: {ref}")
             local.append(ref)
-        self.assertTrue(any(r.endswith(".js") for r in local), f"index.html should load local JS: {refs}")
-        self.assertTrue(any(r.endswith(".css") for r in local), f"index.html should load local CSS: {refs}")
+        local_paths = [r.split("?", 1)[0] for r in local]
+        self.assertTrue(any(r.endswith(".js") for r in local_paths), f"index.html should load local JS: {refs}")
+        self.assertTrue(any(r.endswith(".css") for r in local_paths), f"index.html should load local CSS: {refs}")
         for ref in local:
-            self.assertTrue((WEB / ref.lstrip("/")).is_file(), f"index.html references missing asset: {ref}")
+            self.assertTrue((WEB / ref.split("?", 1)[0].lstrip("/")).is_file(), f"index.html references missing asset: {ref}")
         # runtime files are present and non-trivial
         files = runtime_files()
         self.assertTrue(any(p.suffix == ".js" for p in files), "no runtime JS files in v1/web")

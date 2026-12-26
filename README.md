@@ -21,7 +21,7 @@ python v1/run.py
 | `start-lab.bat` | 打开算法调试台 `/lab.html`；服务未启动会先启动 |
 | `start-team-test.bat` | **队友测试专用**：临时库 `.tmp\team-test.sqlite3` + 端口 **8001**，不碰默认库；同时打开主应用与 Lab |
 | `start-team-test.bat fresh` | 先清空临时库再启动（需先关闭旧的 team test 服务窗口） |
-| `verify-v1.bat` | 运行独立 QA 门禁（39 tests + 21 live checks，约 40 秒） |
+| `verify-v1.bat` | 运行独立 QA 门禁（40 tests + 21 live checks，约 40 秒） |
 
 > bat 会弹出一个服务控制台窗口（`pi-love v1 server` / `pi-love team test server`）；保持该窗口打开，按 Ctrl+C 或关闭窗口即停止服务。bat 只负责启动，不修改代码或默认数据库。
 
@@ -86,7 +86,7 @@ pi-love/
 
 ```powershell
 # 独立 QA（真实服务 + 临时 DB/端口；含 API e2e、红线、Lab 权限/只读、启动 smoke）
-# v1.1 门禁：39 tests + 21/21 live checks PASS
+# v1.1 门禁：40 tests + 21/21 live checks PASS
 python scripts/verify_v1.py
 
 # 前端 Node 自测

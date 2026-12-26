@@ -13,7 +13,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Optional
 
-from . import db
+from . import ai, db
 from . import engine_bridge as engine
 from .security import avatar_url
 
@@ -488,10 +488,38 @@ def list_recommendations(conn: sqlite3.Connection, viewer_id: str) -> dict:
                 "profile_summary": public_profile_summary(conn, cid),
             }
         )
+    if ai.is_ai_enabled(conn, viewer_id):
+        ai.ensure_whale(conn)
+        items.insert(
+            0,
+            {
+                "candidate_id": ai.WHALE_USER_ID,
+                "display_name": ai.WHALE_DISPLAY_NAME,
+                "avatar_url": avatar_url(ai.WHALE_USER_ID),
+                "profile_summary": {
+                    "public_tags": list(ai.WHALE_SUMMARY["public_tags"]),
+                    "public_line": ai.WHALE_SUMMARY["public_line"],
+                },
+            },
+        )
     return {"date": today.isoformat(), "items": items}
 
 
 def recommendation_detail(conn: sqlite3.Connection, viewer_id: str, candidate_id: str) -> Optional[dict]:
+    if candidate_id == ai.WHALE_USER_ID:
+        if not ai.is_ai_enabled(conn, viewer_id):
+            return None
+        ai.ensure_whale(conn)
+        return {
+            "candidate_id": ai.WHALE_USER_ID,
+            "display_name": ai.WHALE_DISPLAY_NAME,
+            "avatar_url": avatar_url(ai.WHALE_USER_ID),
+            "profile_summary": {
+                "public_tags": list(ai.WHALE_SUMMARY["public_tags"]),
+                "public_line": ai.WHALE_SUMMARY["public_line"],
+            },
+            "reasons": [dict(r) for r in ai.WHALE_REASONS],
+        }
     profiles = profiles_map(conn)
     if candidate_id == viewer_id or candidate_id not in profiles:
         return None

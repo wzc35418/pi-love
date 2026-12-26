@@ -274,7 +274,10 @@ class TestApiCore(V1Case):
                 continue
             locals_.append(ref)
         self.assertTrue(locals_, "index.html should reference at least one local JS/CSS asset")
-        self.assertTrue(any(x.endswith(".js") for x in locals_), f"no local JS asset referenced: {locals_}")
+        self.assertTrue(
+            any(x.split("?", 1)[0].endswith(".js") for x in locals_),
+            f"no local JS asset referenced: {locals_}",
+        )
         for ref in sorted(set(locals_)):
             url = ref if ref.startswith("/") else "/" + ref
             ar = h.base.get(url)

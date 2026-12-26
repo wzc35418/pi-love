@@ -72,6 +72,14 @@ async function testApi() {
   await run('get matching preference', () => api.getMatchingPreference(), 'GET', '/api/me/matching-preference');
   await run('set matching preference', () => api.setMatchingPreference(0.35), 'PUT', '/api/me/matching-preference', { stated_similarity: 0.35 });
   await run('set matching enabled', () => api.setMatchingEnabled(false), 'PUT', '/api/me/matching-enabled', { enabled: false });
+  await run('enable ai', () => api.enableAi('sk-test'), 'POST', '/api/me/ai/enable', { api_key: 'sk-test' });
+  await run('disable ai', () => api.disableAi(), 'POST', '/api/me/ai/disable');
+  await run('select role card', () => api.selectRoleCard('reliable_senior'), 'PUT', '/api/me/ai/role-card', { card_id: 'reliable_senior' });
+  await run('add role card', () => api.addRoleCard({ name: '测试角色', personality: '温和' }), 'POST', '/api/me/ai/role-cards', { name: '测试角色', personality: '温和' });
+  await run('delete role card', () => api.deleteRoleCard('card_x'), 'DELETE', '/api/me/ai/role-cards/card_x');
+  await run('get memory', () => api.getAiMemory(), 'GET', '/api/me/ai/memory');
+  await run('import memory', () => api.importAiMemory('## 用户：lin'), 'POST', '/api/me/ai/memory/import', { content: '## 用户：lin' });
+  await run('clear memory', () => api.clearAiMemory(), 'POST', '/api/me/ai/memory/clear');
   await run('blocks', () => api.getBlocks(), 'GET', '/api/me/blocks');
   await run('questions', () => api.getQuestions(), 'GET', '/api/questions');
   await run('submit questions', () => api.submitAnswers({ Q01: 7, Q03: 0.8, Q06: ['interests.music'], Q11: '你好' }), 'POST', '/api/questions/answers', { answers: { Q01: 7, Q03: 0.8, Q06: ['interests.music'], Q11: '你好' } });
@@ -466,6 +474,19 @@ check(hHtml.includes('2 条未读'), 'history cards show unread counts for ended
   check(!mHtml.includes('修改画像') && !/name="(?!email|password|display_name)/.test(mHtml) && !mHtml.includes('href="#/recommendations/') && mHtml.includes('这里没有编辑入口'), 'me exposes no profile edit path');
   check(mHtml.includes('温以宁') && mHtml.includes('已屏蔽') && mHtml.includes('不提供解除屏蔽') && !mHtml.includes('解除屏蔽</button>'), 'me shows the blocked list read-only');
   check(mHtml.includes('href="#/admin"') && mHtml.includes('data-action="logout"') && mHtml.includes('href="#/history"'), 'me shows admin entry, history link and logout');
+  check(mHtml.includes('id="ai-simulation"') && mHtml.includes('id="ai-api-key"') && mHtml.includes('data-action="enable-ai"') && mHtml.includes('AI 模拟') && !mHtml.includes('data-action="disable-ai"'), 'me exposes the AI simulation API-key form when not connected');
+  const aiOnHtml = V.me(stateWith({ me: Object.assign({}, ME, { ai_simulation: { enabled: true, has_api_key: true, status: 'connected' } }) }));
+  check(aiOnHtml.includes('data-action="disable-ai"') && aiOnHtml.includes('已接入') && aiOnHtml.includes('更新 API'), 'me shows the AI connected state and disable/update controls');
+  const roleCards = [
+    { id: 'gentle_sister', name: '温柔大姐姐', description: '温柔清醒的姐姐', first_mes: '今天过得怎么样？', is_builtin: true, is_custom: false },
+    { id: 'understanding_brother', name: '知心大哥哥', description: '沉稳幽默', is_builtin: true, is_custom: false },
+    { id: 'reliable_senior', name: '可靠的前辈', description: '务实靠谱', is_builtin: true, is_custom: false },
+    { id: 'card_custom', name: '我的自定义角色', description: '自定义设定', is_builtin: false, is_custom: true }
+  ];
+  const roleMeHtml = V.me(stateWith({ me: Object.assign({}, ME, { ai_simulation: { enabled: true, has_api_key: true, status: 'connected', selected_role_card_id: 'gentle_sister', role_cards: roleCards } }) }));
+  check(roleMeHtml.includes('id="role-card-list"') && roleMeHtml.includes('温柔大姐姐') && roleMeHtml.includes('知心大哥哥') && roleMeHtml.includes('可靠的前辈') && roleMeHtml.includes('data-action="select-role-card" data-card-id="reliable_senior"') && roleMeHtml.includes('id="role-card-name"') && roleMeHtml.includes('data-action="add-role-card"'), 'me renders built-in role cards, custom-card form, and selection controls');
+  check(roleMeHtml.includes('当前使用') && roleMeHtml.includes('data-action="open-delete-role-card" data-card-id="card_custom"') && roleMeHtml.includes('我的自定义角色'), 'me marks the active role card and offers deletion only for custom cards');
+  check(roleMeHtml.includes('id="ai-memory-tools"') && roleMeHtml.includes('data-action="export-memory"') && roleMeHtml.includes('data-action="import-memory"') && roleMeHtml.includes('data-action="open-clear-memory"') && roleMeHtml.includes('id="ai-memory-file"') && roleMeHtml.indexOf('id="ai-memory-tools"') < roleMeHtml.indexOf('id="role-card-list"'), 'memory export/import/clear tools render above role cards');
   check(!mHtml.includes('href="#/onboarding"') && mHtml.includes('已完成（只读）'), 'completed user has no onboarding-edit link (questionnaire stays read-only)');
   const nonAdminMe = Object.assign({}, ME, { user: { id: 'new', display_name: '新用户', avatar_url: '/api/avatars/new', is_admin: false }, onboarding: { completed: false, answered_count: 2, total: 11 }, profile_summary: { public_tags: [], public_line: '' } });
   const nmHtml = V.me(stateWith({ me: nonAdminMe }));
@@ -558,6 +579,10 @@ function testModals(V) {
   });
   const endModalHtml = V.modal(stateWith({ ui: { modal: { type: 'end', name: '周屿' }, routeError: null, chatDraft: '' } }));
   check(endModalHtml.includes('data-action="confirm-end" data-mode="closed"') && endModalHtml.includes('data-action="confirm-end" data-mode="notify"') && endModalHtml.includes('彻底不接收消息') && endModalHtml.includes('未读提醒'), 'end modal offers both post-end message modes');
+  const delRoleModal = V.modal(stateWith({ ui: { modal: { type: 'delete-role-card', name: '我的角色', cardId: 'card_x' }, routeError: null, chatDraft: '' } }));
+  check(delRoleModal.includes('删除角色卡？') && delRoleModal.includes('data-action="confirm-delete-role-card" data-card-id="card_x"') && delRoleModal.includes('aiconfig') && delRoleModal.includes('温柔大姐姐'), 'delete-role-card modal confirms aiconfig removal and default fallback');
+  const clearMemModal = V.modal(stateWith({ ui: { modal: { type: 'clear-memory' }, routeError: null, chatDraft: '' } }));
+  check(clearMemModal.includes('清除 memory？') && clearMemModal.includes('btn--danger') && clearMemModal.includes('data-action="confirm-clear-memory"') && clearMemModal.includes('data-action="close-modal"') && clearMemModal.includes('其他用户'), 'clear-memory modal asks for confirmation with a red confirm button');
   const blockHtml = V.modal(stateWith({ ui: { modal: { type: 'block', name: '<b>坏</b>', userId: 'gu', from: 'detail' }, routeError: null, chatDraft: '' } }));
   check(blockHtml.includes('屏蔽') && blockHtml.includes('对方不会收到通知') && blockHtml.includes('data-action="confirm-block"') && blockHtml.includes('data-user-id="gu"') && blockHtml.includes('data-from="detail"') && !blockHtml.includes('<b>坏</b>'), 'block modal confirms consequences and escapes the name');
   const reportHtml = V.modal(stateWith({ ui: { modal: { type: 'report', name: '顾青柠', userId: 'gu', from: 'chat', convId: 'c_lin_gu' }, routeError: null, chatDraft: '' } }));

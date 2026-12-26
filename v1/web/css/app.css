@@ -480,6 +480,18 @@ body { height: 100vh; height: 100dvh; overflow: hidden; }
 .toast--ok { background: rgba(74, 101, 82, 0.94); }
 @keyframes toast-in { from { transform: translateY(6px); opacity: 0.6; } to { transform: translateY(0); opacity: 1; } }
 
+/* AI role cards (Me → AI 模拟) */
+.memory-tools { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.memory-tools h3 { margin: 0; font-size: 14px; }
+.role-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.role-card-head h3 { margin: 0; font-size: 14px; }
+.role-card-option { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); }
+.role-card-option.is-selected { border-color: var(--rose); background: var(--rose-softer); }
+.role-card-option .section__head { margin-bottom: 4px; }
+.role-card-option h3 { margin: 0; font-size: 13px; }
+.role-card-add { margin-top: 10px; }
+.role-card-add summary { cursor: pointer; font-size: 13px; color: var(--ink-2); padding: 8px 0; }
+
 @media (max-width: 359px) {
   .page { padding-left: 14px; padding-right: 14px; }
   .demo-grid { grid-template-columns: 1fr; }

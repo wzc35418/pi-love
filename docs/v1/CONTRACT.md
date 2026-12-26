@@ -33,6 +33,14 @@
 | GET | `/api/me/matching-preference` | 返回 `{stated_similarity, updated_at}` |
 | PUT | `/api/me/matching-preference` | `{stated_similarity: 0..1}`（0=更想相近，0.5=中性，1=更想互补）；越界 422；返回同上 |
 | PUT | `/api/me/matching-enabled` | 账号级匹配开关：`{enabled: true\|false}`；默认开启；返回 `{matching_enabled}` |
+| POST | `/api/me/ai/enable` | `{api_key}`；校验 DeepSeek API Key：缺失/错误 → 422 `invalid_api_key`，message 为 `请输入正确api`；成功 → `{enabled:true, message:"接入成功", ai_simulation}`，并初始化 `aiconfig` / `memory.md` |
+| POST | `/api/me/ai/disable` | 关闭当前用户的 AI 模拟；返回 `{enabled:false, ai_simulation}` |
+| PUT | `/api/me/ai/role-card` | `{card_id}` 选择内置或自己创建的角色卡；无效 id → 404 `role_card_not_found` |
+| POST | `/api/me/ai/role-cards` | 添加自定义角色卡（酒馆 AI 字段：`name` 必填，`description` / `personality` / `scenario` / `first_mes` / `mes_example`）；添加后自动选中并写入 aiconfig |
+| DELETE | `/api/me/ai/role-cards/{card_id}` | 删除自己的自定义角色卡；内置角色卡 → 403 `builtin_role_card`；删除正在使用的卡会回退到 `gentle_sister`；aiconfig 同步移除 |
+| GET | `/api/me/ai/memory` | 导出当前用户的 memory 段落；返回 `{filename, content}`（content 为可下载/再导入的 markdown） |
+| POST | `/api/me/ai/memory/import` | `{content}` 读取外部 memory（最多 200000 字符）：若文件含 `## 用户：` 段则只取当前用户段，否则整体作为当前用户段；替换当前用户段落，其他用户不变 |
+| POST | `/api/me/ai/memory/clear` | 清除当前用户的 memory 段落，并删除当前用户与 `whale` 的本地会话/聊天记录/派生动态（其他用户不受影响）；返回 `{ok, cleared, conversation_cleared, message}` |
 | GET | `/api/me/blocks` | 返回 `[{user_id, display_name, avatar_url, blocked_at}]`（只读；v1 不提供解除屏蔽） |
 
 ### 1.2 `GET /api/me` 响应
@@ -46,6 +54,7 @@
   "matching_preference": {"stated_similarity": 0.5, "updated_at": null},
   "matching_enabled": true,
   "unread_total": 0,
+  "ai_simulation": {"enabled": false, "has_api_key": false, "status": "not_connected", "selected_role_card_id": "gentle_sister", "role_cards": []},
   "logical_date": "2026-12-26"
 }
 ```
@@ -196,6 +205,20 @@
 - 结束后的消息设置：选择 `closed` 时对方无法继续发送（`409 conversation_closed`），选择 `notify` 时对方可继续发送并给我方累计未读；本人可在已结束会话里通过 `PUT /end-mode` 随时切换，切换时重置未读边界；打开会话并 `POST /read` 后未读清零；恢复为 active 后双方恢复可发送（除非对方仍处于 ended+closed）。
 - 好友确认（`friend_links.status='accepted'`）：双方退出彼此推荐池；会话卡片置顶且 presence/opacity 以 1.0 展示、不淡化；**不改变匹配开关**：好友只要至少一方开启就仍参与每日结算（双方都开启时更新动态）；好友会话 `hide/end` 返回 409 `invalid_state_transition`，`restore` 幂等 200。
 - 删除好友：任一参与者可删除，删除后双方 `friend_state=none`，卡片不再置顶/全亮（按既有 dynamics 正常展示），通讯录互相移除；聊天记录、消息、匹配开关与已有动态均保留，普通聊天照常；之后可重新发起好友申请，隐藏/结束恢复可用。
+
+### 4.4 AI 模拟（DeepSeek / 鲸鱼）
+
+- **个人开关**：每个用户独立启用/关闭 AI 模拟；`api_key` 仅保存在本机 SQLite `ai_settings` 表，不写入 `aiconfig`、`memory.md`、管理导出或公开 DTO。
+- **校验**：启用时后端会真实调用 DeepSeek 做一次最小鉴权；缺 key 或鉴权失败统一返回 422 `invalid_api_key`，message 为 `请输入正确api`；成功时返回 message `接入成功`。
+- **鲸鱼账号**：启用成功后懒创建固定用户 `whale`（显示名「鲸鱼」，非种子、非管理员、不可登录）。只有已启用 AI 模拟的用户能在推荐列表顶部看到鲸鱼；其详情可打开、可开始聊天；其他用户看不到也无法打开。
+- **aiconfig 文件**：位于当前 SQLite 数据库同目录（默认 `v1/data/aiconfig`）；按 `## 用户：<id>` 分段记录 AI 状态、关系预期、算法画像摘要与维度 value/confidence、聊天偏好（`stated_similarity`）、以及“扮演用户理想聊天对象”的角色指令。启用、每次 AI 对话前、关闭时都会刷新；关系预期/聊天偏好修改后也会刷新。
+- **角色卡**：沿用酒馆 AI（SillyTavern）V1/V2 字段：`name`、`description`、`personality`、`scenario`、`first_mes`、`mes_example`、`system_prompt`。内置三张卡为「温柔大姐姐」「知心大哥哥」「可靠的前辈」（参考公开酒馆角色卡改写，`source` 字段标注参考来源），初始默认使用「温柔大姐姐」；用户可切换、添加自定义卡、删除自己的自定义卡（内置卡不可删）。三张内置卡与当前用户的自定义卡都会写入该用户 aiconfig 段；删除自定义卡后 aiconfig 同步移除该卡信息，正在使用则回退到默认卡。
+- **memory.md 文件**：位于同一目录；记录所有用户的 AI 聊天轮次，按 `## 用户：<id>` 分段，每轮包含时间、用户消息、鲸鱼回复。每次成功回复追加一轮。
+- **memory 工具**：AI 模拟区（角色卡上方）提供「导出 memory」「读取外部 memory」「清除 memory」；清除/导出/导入都只作用于当前用户的段落，其他用户的 memory 保留。清除前弹出确认弹窗（取消 / 红色确定按钮）；确认后同时删除当前用户与「鲸鱼」的本地会话、消息和派生动态，重新开聊即从空白开始。导入内容会在下一次 AI 回复时被读取；空内容、超长内容或文件含其他用户段但没有当前用户段时返回 422。
+- **API 上下文**：调用 DeepSeek 时，system prompt 会包含当前用户对应的 `aiconfig` 段与 `memory.md` 最近 20 轮；然后发送当前用户消息。AI 被要求像正常推荐用户一样问好、倾听、提问、回应，不暴露内部配置/分数/算法。
+- **聊天代理**：与 `whale` 的会话中，用户发送消息成功后，后端调用 DeepSeek 生成鲸鱼回复，作为鲸鱼消息落库并在响应中返回 `reply`（同时 1.2s 轮询也可看到）；调用失败时用户消息仍保留，响应带 `ai_error`，由前端 Toast 提示。
+- **关闭**：关闭后鲸鱼从推荐消失；已有会话/消息保留，继续发送返回 409 `ai_disabled`。重置演示数据会同时清除 `ai_settings`、`aiconfig` 与 `memory.md`。
+- **环境变量（可选）**：`PI_LOVE_AI_BASE_URL`（默认 `https://api.deepseek.com`）、`PI_LOVE_AI_MODEL`（默认 `deepseek-chat`）、`PI_LOVE_AI_DATA_DIR`（默认与当前 SQLite 同目录）。
 
 ## 5. 管理端（v1 演示）
 

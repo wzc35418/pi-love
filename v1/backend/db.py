@@ -20,6 +20,8 @@ DEFAULT_DB_PATH = REPO_ROOT / "v1" / "data" / "v1.sqlite3"
 
 # Children before parents (used by reset).
 ORDERED_TABLES = [
+    "ai_role_cards",
+    "ai_settings",
     "sessions",
     "safety_events",
     "jobs",
@@ -56,6 +58,28 @@ CREATE TABLE IF NOT EXISTS users (
     tagline       TEXT NOT NULL DEFAULT '',
     match_enabled INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_settings (
+    user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    api_key    TEXT NOT NULL,
+    enabled    INTEGER NOT NULL DEFAULT 0,
+    status     TEXT NOT NULL DEFAULT 'connected',
+    role_card_id TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_role_cards (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    personality TEXT NOT NULL DEFAULT '',
+    scenario    TEXT NOT NULL DEFAULT '',
+    first_mes   TEXT NOT NULL DEFAULT '',
+    mes_example TEXT NOT NULL DEFAULT '',
+    system_prompt TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -229,6 +253,9 @@ def ensure_schema(db_path: Optional[Path | str] = None) -> Path:
             conn.execute(
                 "ALTER TABLE conversation_participants ADD COLUMN last_read_seq INTEGER NOT NULL DEFAULT 0"
             )
+        ai_columns = {row["name"] for row in conn.execute("PRAGMA table_info(ai_settings)").fetchall()}
+        if "role_card_id" not in ai_columns:
+            conn.execute("ALTER TABLE ai_settings ADD COLUMN role_card_id TEXT")
         conn.commit()
     finally:
         conn.close()

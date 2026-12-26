@@ -14,6 +14,7 @@ import json
 import time
 import unittest
 import uuid
+from unittest import mock
 
 from v1.tests.qa_support import (
     CARD_KEYS,
@@ -942,6 +943,151 @@ class TestApiRedlines(V1Case):
         self.assertEqual(self.card(lin, cid_z)["consent"], pre_report["consent"], "report must not change consent")
         self.assertEqual(self.card(lin, cid_z)["dynamics"], pre_report["dynamics"], "report must not change dynamics")
         self.assertIs(self.card(lin, cid_z)["consent"]["frozen"], False)
+
+    def test_d_ai_simulation_whale_aiconfig_memory_and_disable(self):
+        from v1.backend import ai
+
+        h = self.h
+        lin = h.demo_client("lin")
+        gu = h.demo_client("gu")
+        r = lin.post("/api/me/ai/enable", json={})
+        self.assertError(r, 422, "invalid_api_key", "AI enable without key")
+        self.assertEqual(r.json()["error"]["message"], "请输入正确api")
+        with mock.patch("v1.backend.ai.validate_api_key", return_value=False):
+            r = lin.post("/api/me/ai/enable", json={"api_key": "sk-wrong"})
+        self.assertError(r, 422, "invalid_api_key", "AI enable with wrong key")
+        self.assertEqual(r.json()["error"]["message"], "请输入正确api")
+        self.assertNotIn("whale", [x["candidate_id"] for x in lin.get("/api/recommendations").json()["items"]])
+
+        with mock.patch("v1.backend.ai.validate_api_key", return_value=True):
+            r = lin.post("/api/me/ai/enable", json={"api_key": "sk-test-e2e"})
+        self.assertStatus(r, 200, "AI enable success")
+        self.assertEqual(r.json().get("message"), "接入成功")
+        self.assertTrue(lin.get("/api/me").json()["ai_simulation"]["enabled"])
+        recs = lin.get("/api/recommendations").json()["items"]
+        self.assertEqual(recs[0]["candidate_id"], "whale")
+        self.assertEqual(recs[0]["display_name"], "鲸鱼")
+        self.assertNoForbidden(recs, "recommendations with whale")
+        detail = lin.get("/api/recommendations/whale")
+        self.assertStatus(detail, 200, "whale detail")
+        self.assertTrue(detail.json()["reasons"])
+        self.assertNoForbidden(detail.json(), "whale detail")
+        self.assertNotIn("sk-test-e2e", r.text)
+
+        # other users do not get the AI companion
+        self.assertNotIn("whale", [x["candidate_id"] for x in gu.get("/api/recommendations").json()["items"]])
+        self.assertError(gu.post("/api/conversations", json={"target_user_id": "whale"}),
+                         403, "ai_not_enabled", "non-enabled user opens whale chat")
+
+        data_dir = h.db_path.parent
+        aic_path = data_dir / "aiconfig"
+        mem_path = data_dir / "memory.md"
+        self.assertTrue(aic_path.is_file())
+        self.assertTrue(mem_path.is_file())
+        aic = aic_path.read_text(encoding="utf-8")
+        self.assertIn("## 用户：lin", aic)
+        self.assertIn("关系预期：open", aic)
+        self.assertIn("聊天偏好：", aic)
+        self.assertIn("公开标签：", aic)
+        self.assertIn("画像维度", aic)
+        self.assertIn("理想中的聊天对象", aic)
+        self.assertIn("当前使用角色卡：温柔大姐姐（gentle_sister）", aic)
+        self.assertIn("知心大哥哥", aic)
+        self.assertIn("可靠的前辈", aic)
+        self.assertNotIn("sk-test-e2e", aic)
+        ai_info = lin.get("/api/me").json()["ai_simulation"]
+        self.assertEqual(ai_info["selected_role_card_id"], "gentle_sister")
+        self.assertEqual(
+            [c["name"] for c in ai_info["role_cards"][:3]],
+            ["温柔大姐姐", "知心大哥哥", "可靠的前辈"],
+        )
+        # custom role card is written into aiconfig, selectable, and deletable
+        r = lin.post(
+            "/api/me/ai/role-cards",
+            json={
+                "name": "爱操心的邻居姐姐",
+                "description": "住隔壁、会顺手给你带点吃的姐姐。",
+                "personality": "嘴硬心软，爱操心但尊重边界。",
+                "scenario": "下班回家在楼道里遇见。",
+                "first_mes": "回来啦？今天怎么这么晚。",
+                "mes_example": "<START>\n{{user}}：我没事。\n{{char}}：行，没事就先吃饭。",
+            },
+        )
+        self.assertStatus(r, 200, "add custom role card")
+        custom_id = r.json()["role_card"]["id"]
+        self.assertEqual(r.json()["ai_simulation"]["selected_role_card_id"], custom_id)
+        self.assertIn("爱操心的邻居姐姐", aic_path.read_text(encoding="utf-8"))
+        self.assertError(lin.delete("/api/me/ai/role-cards/gentle_sister"),
+                         403, "builtin_role_card", "delete built-in role card")
+        r = lin.delete(f"/api/me/ai/role-cards/{custom_id}")
+        self.assertStatus(r, 200, "delete custom role card")
+        self.assertEqual(r.json()["selected_role_card_id"], "gentle_sister")
+        aic_after_delete = aic_path.read_text(encoding="utf-8")
+        self.assertNotIn("爱操心的邻居姐姐", aic_after_delete)
+        self.assertIn("当前使用角色卡：温柔大姐姐（gentle_sister）", aic_after_delete)
+
+        cid, _ = self.create_conv(lin, "whale")
+        with mock.patch(
+            "v1.backend.ai.generate_reply_for_user",
+            return_value=("你好，我是鲸鱼。", None),
+        ):
+            r = lin.post(f"/api/conversations/{cid}/messages", json={"body": "你好鲸鱼"})
+        self.assertStatus(r, 200, "AI proxied chat")
+        self.assertEqual(r.json()["reply"]["sender_id"], "whale")
+        self.assertEqual(r.json()["reply"]["body"], "你好，我是鲸鱼。")
+        msgs, _ = self.messages(lin, cid)
+        self.assertEqual([m["sender_id"] for m in msgs], ["lin", "whale"])
+        mem = mem_path.read_text(encoding="utf-8")
+        self.assertIn("## 用户：lin", mem)
+        self.assertIn("你好鲸鱼", mem)
+        self.assertIn("你好，我是鲸鱼。", mem)
+
+        # the DeepSeek call receives both aiconfig and memory context
+        captured = {}
+
+        def fake_post(api_key, messages, **kwargs):
+            captured["messages"] = list(messages)
+            return "第二轮回复"
+
+        with mock.patch("v1.backend.ai._post_chat", side_effect=fake_post):
+            reply, err = ai.generate_reply_for_user("lin", "第二轮", "sk-test-e2e")
+        self.assertIsNone(err)
+        self.assertEqual(reply, "第二轮回复")
+        system_text = captured["messages"][0]["content"]
+        self.assertIn("aiconfig", system_text)
+        self.assertIn("memory.md", system_text)
+        self.assertIn("你好，我是鲸鱼。", system_text)
+
+        r = lin.get("/api/me/ai/memory")
+        self.assertStatus(r, 200, "export memory")
+        self.assertIn("你好鲸鱼", r.json()["content"])
+        r = lin.post("/api/me/ai/memory/clear")
+        self.assertStatus(r, 200, "clear memory")
+        self.assertTrue(r.json()["cleared"])
+        self.assertTrue(r.json()["conversation_cleared"])
+        self.assertEqual(lin.get(f"/api/conversations/{cid}").status_code, 404)
+        mem_after_clear = mem_path.read_text(encoding="utf-8")
+        self.assertNotIn("## 用户：lin", mem_after_clear)
+        self.assertNotIn("你好鲸鱼", mem_after_clear)
+        r = lin.post(
+            "/api/me/ai/memory/import",
+            json={"content": "## 用户：lin\n\n### 2026-12-26T13:00:00\n- 用户：外部导入\n- 鲸鱼：收到\n"},
+        )
+        self.assertStatus(r, 200, "import memory")
+        self.assertIn("外部导入", mem_path.read_text(encoding="utf-8"))
+        self.assertIn("外部导入", lin.get("/api/me/ai/memory").json()["content"])
+        r = lin.post("/api/conversations", json={"target_user_id": "whale"})
+        self.assertStatus(r, 200, "reopen whale chat after memory clear")
+        cid2 = r.json()["conversation_id"]
+
+        r = lin.post("/api/me/ai/disable")
+        self.assertStatus(r, 200, "AI disable")
+        self.assertFalse(lin.get("/api/me").json()["ai_simulation"]["enabled"])
+        self.assertNotIn("whale", [x["candidate_id"] for x in lin.get("/api/recommendations").json()["items"]])
+        self.assertError(lin.post(f"/api/conversations/{cid2}/messages", json={"body": "关闭后发送"}),
+                         409, "ai_disabled", "send after disabling AI")
+        self.assertEqual(len(self.messages(lin, cid2)[0]), 0)
+        self.assertIn("AI 模拟状态：已关闭", aic_path.read_text(encoding="utf-8"))
 
     # ================================================================ E
     def test_e_settlement_idempotent_and_canonical(self):

@@ -19,12 +19,13 @@ from typing import Any, Iterator, Optional
 from urllib.parse import unquote
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from . import db, lab, seed, services
+from . import ai, db, lab, seed, services
 from . import engine_bridge as engine
 from .engine_bridge import EngineUnavailable
 from .lab import LabError
@@ -383,6 +384,7 @@ async def get_me(request: Request) -> JSONResponse:
             "matching_preference": services.get_matching_preference(conn, uid),
             "matching_enabled": services.matching_enabled(conn, uid),
             "unread_total": services.unread_total(conn, uid),
+            "ai_simulation": ai.ai_summary(conn, uid),
             "logical_date": db.logical_date_str(conn),
         }
         return public_json(payload)
@@ -398,6 +400,111 @@ async def put_matching_enabled(request: Request) -> JSONResponse:
         with conn:
             services.set_matching_enabled(conn, user["id"], enabled)
         return public_json({"matching_enabled": services.matching_enabled(conn, user["id"])})
+
+
+async def enable_ai_simulation(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    api_key = data.get("api_key")
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise ApiError(422, "invalid_api_key", "请输入正确api")
+    api_key = api_key.strip()
+    ok = await run_in_threadpool(ai.validate_api_key, api_key)
+    if not ok:
+        raise ApiError(422, "invalid_api_key", "请输入正确api")
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        ai.enable_after_validation(conn, user["id"], api_key)
+        summary = ai.ai_summary(conn, user["id"])
+    return public_json({"enabled": True, "message": "接入成功", "ai_simulation": summary})
+
+
+async def disable_ai_simulation(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        ai.disable_ai(conn, user["id"])
+        summary = ai.ai_summary(conn, user["id"])
+    return public_json({"enabled": False, "ai_simulation": summary})
+
+
+async def select_ai_role_card(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    card_id = data.get("card_id")
+    if not isinstance(card_id, str) or not card_id.strip():
+        raise ApiError(422, "validation_error", "card_id 不能为空")
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        try:
+            ai.select_role_card(conn, user["id"], card_id.strip())
+        except ai.AiError as exc:
+            raise ApiError(404, "role_card_not_found", str(exc))
+        return public_json(ai.ai_summary(conn, user["id"]))
+
+
+async def add_ai_role_card(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        try:
+            card = ai.add_custom_role_card(conn, user["id"], data)
+        except ai.AiError as exc:
+            raise ApiError(422, "invalid_role_card", str(exc))
+        summary = ai.ai_summary(conn, user["id"])
+    return public_json({"role_card": card, "ai_simulation": summary})
+
+
+async def delete_ai_role_card(request: Request) -> JSONResponse:
+    card_id = request.path_params.get("card_id", "")
+    if card_id in ai.BUILTIN_ROLE_CARD_IDS:
+        raise ApiError(403, "builtin_role_card", "内置角色卡不能删除")
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        try:
+            selected = ai.delete_custom_role_card(conn, user["id"], card_id)
+        except ai.AiError:
+            raise ApiError(404, "role_card_not_found", "角色卡不存在")
+        summary = ai.ai_summary(conn, user["id"])
+    return public_json({"selected_role_card_id": selected, "ai_simulation": summary})
+
+
+async def export_ai_memory(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        content = ai.export_memory(user["id"])
+        filename = f"memory-{user['id']}.md"
+    return public_json({"filename": filename, "content": content})
+
+
+async def import_ai_memory(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    content = data.get("content")
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        try:
+            chars = ai.import_memory(user["id"], content)
+        except ai.AiError as exc:
+            raise ApiError(422, "invalid_memory", str(exc))
+    return public_json({"ok": True, "chars": chars, "message": "memory 已导入"})
+
+
+async def clear_ai_memory(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        uid = user["id"]
+        conversation_cleared = False
+        conv = services.find_conversation_between(conn, uid, ai.WHALE_USER_ID)
+        if conv is not None:
+            with conn:
+                conn.execute("DELETE FROM conversations WHERE id = ?", (conv["id"],))
+            conversation_cleared = True
+        cleared = ai.clear_memory(uid)
+    return public_json(
+        {
+            "ok": True,
+            "cleared": bool(cleared),
+            "conversation_cleared": conversation_cleared,
+            "message": "memory 和与鲸鱼的本地聊天记录已清除",
+        }
+    )
 
 
 async def get_relationship_expectation(request: Request) -> JSONResponse:
@@ -421,6 +528,10 @@ async def put_relationship_expectation(request: Request) -> JSONResponse:
                 "ON CONFLICT(user_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at",
                 (user["id"], mode, now),
             )
+        try:
+            ai.write_aiconfig(conn)
+        except Exception:  # noqa: BLE001 - AI config must never block preferences
+            logger.exception("refresh aiconfig after expectation update failed")
     return public_json({"mode": mode})
 
 
@@ -448,6 +559,10 @@ async def put_matching_preference(request: Request) -> JSONResponse:
                 " updated_at = excluded.updated_at",
                 (user["id"], value, now),
             )
+        try:
+            ai.write_aiconfig(conn)
+        except Exception:  # noqa: BLE001
+            logger.exception("refresh aiconfig after preference update failed")
     return public_json({"stated_similarity": value, "updated_at": now})
 
 
@@ -682,6 +797,8 @@ async def create_conversation(request: Request) -> JSONResponse:
         target_user = services.get_user(conn, target)
         if target_user is None:
             raise ApiError(404, "user_not_found", "用户不存在")
+        if target == ai.WHALE_USER_ID and not ai.is_ai_enabled(conn, uid):
+            raise ApiError(403, "ai_not_enabled", "请先在「我的」中启用 AI 模拟并接入 DeepSeek API")
         blocked = conn.execute(
             "SELECT 1 FROM safety_events WHERE event_type = 'block' AND "
             "((actor_user_id = ? AND target_user_id = ?) OR (actor_user_id = ? AND target_user_id = ?)) LIMIT 1",
@@ -778,6 +895,8 @@ async def post_message(request: Request) -> JSONResponse:
             and peer_row["end_mode"] == "closed"
         ):
             raise ApiError(409, "conversation_closed", "对方已结束对话并设置为不接收消息")
+        if peer_id == ai.WHALE_USER_ID and not ai.is_ai_enabled(conn, uid):
+            raise ApiError(409, "ai_disabled", "AI 模拟未启用，请先在「我的」中接入 DeepSeek API")
         if client_message_id is not None:
             existing = conn.execute(
                 "SELECT id, seq, sender_id, body, created_at FROM messages "
@@ -803,7 +922,54 @@ async def post_message(request: Request) -> JSONResponse:
                 (mid, cid, uid, seq, body, client_message_id, now),
             )
         msg = {"id": mid, "seq": seq, "sender_id": uid, "body": body, "created_at": now}
-        return public_json({"message": msg}, status=200)
+        payload = {"message": msg}
+        if peer_id == ai.WHALE_USER_ID:
+            settings = conn.execute(
+                "SELECT api_key FROM ai_settings WHERE user_id = ?", (uid,)
+            ).fetchone()
+            if settings is None:
+                payload["ai_error"] = "AI 模拟未启用，请先在「我的」中接入 DeepSeek API"
+            else:
+                try:
+                    ai.write_aiconfig(conn)
+                except Exception:  # noqa: BLE001 - keep chat usable even if config file fails
+                    logger.exception("refresh aiconfig before AI reply failed")
+                try:
+                    reply_text, ai_error = await run_in_threadpool(
+                        ai.generate_reply_for_user, uid, body, settings["api_key"]
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.exception("AI reply generation failed")
+                    reply_text, ai_error = None, "鲸鱼暂时没有回复，请稍后再试。"
+                reply_text = (reply_text or "").strip()[:2000] or None
+                if reply_text:
+                    now2 = db.logical_now(conn)
+                    with conn:
+                        row2 = conn.execute(
+                            "SELECT next_message_seq FROM conversations WHERE id = ?", (cid,)
+                        ).fetchone()
+                        seq2 = int(row2["next_message_seq"]) + 1
+                        conn.execute("UPDATE conversations SET next_message_seq = ? WHERE id = ?", (seq2, cid))
+                        mid2 = f"m_{cid}_{seq2:03d}"
+                        conn.execute(
+                            "INSERT INTO messages (id, conversation_id, sender_id, seq, body, client_message_id, created_at) "
+                            "VALUES (?, ?, ?, ?, ?, NULL, ?)",
+                            (mid2, cid, ai.WHALE_USER_ID, seq2, reply_text, now2),
+                        )
+                    payload["reply"] = {
+                        "id": mid2,
+                        "seq": seq2,
+                        "sender_id": ai.WHALE_USER_ID,
+                        "body": reply_text,
+                        "created_at": now2,
+                    }
+                    try:
+                        ai.append_memory(uid, body, reply_text, now2)
+                    except Exception:  # noqa: BLE001
+                        logger.exception("append AI memory failed")
+                elif ai_error:
+                    payload["ai_error"] = ai_error
+        return public_json(payload, status=200)
 
 
 async def put_consent(request: Request) -> JSONResponse:
@@ -1215,6 +1381,10 @@ async def admin_reset(request: Request) -> JSONResponse:
     with open_conn(request) as conn:
         require_admin(request, conn)
         seed.reset_database(conn)
+    try:
+        ai.reset_files()
+    except Exception:  # noqa: BLE001 - reset must still succeed
+        logger.exception("reset AI runtime files failed")
     response = admin_json({"ok": True})
     response.delete_cookie(COOKIE_NAME, path="/")
     return response
@@ -1329,16 +1499,18 @@ async def static_files(request: Request) -> Response:
     web_root = Path(request.app.state.web_dir)
     raw_path = request.path_params.get("path", "") or ""
     rel = unquote(raw_path).lstrip("/")
+    no_cache = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
     if rel:
         candidate = (web_root / rel).resolve()
         if _is_within(candidate, web_root) and candidate.is_file():
             return FileResponse(
                 candidate,
                 media_type=STATIC_MEDIA_TYPES.get(candidate.suffix.lower()),
+                headers=no_cache,
             )
     index = web_root / "index.html"
     if index.is_file():
-        return FileResponse(index, media_type="text/html; charset=utf-8")
+        return FileResponse(index, media_type="text/html; charset=utf-8", headers=no_cache)
     raise ApiError(404, "web_not_found", "前端尚未就绪（缺少 v1/web/index.html）")
 
 
@@ -1363,6 +1535,14 @@ ROUTES = [
     Route("/api/me/matching-preference", get_matching_preference, methods=["GET"]),
     Route("/api/me/matching-preference", put_matching_preference, methods=["PUT"]),
     Route("/api/me/matching-enabled", put_matching_enabled, methods=["PUT"]),
+    Route("/api/me/ai/enable", enable_ai_simulation, methods=["POST"]),
+    Route("/api/me/ai/disable", disable_ai_simulation, methods=["POST"]),
+    Route("/api/me/ai/role-card", select_ai_role_card, methods=["PUT"]),
+    Route("/api/me/ai/role-cards", add_ai_role_card, methods=["POST"]),
+    Route("/api/me/ai/role-cards/{card_id}", delete_ai_role_card, methods=["DELETE"]),
+    Route("/api/me/ai/memory", export_ai_memory, methods=["GET"]),
+    Route("/api/me/ai/memory/import", import_ai_memory, methods=["POST"]),
+    Route("/api/me/ai/memory/clear", clear_ai_memory, methods=["POST"]),
     Route("/api/me/blocks", my_blocks, methods=["GET"]),
     # questions
     Route("/api/questions", get_questions, methods=["GET"]),

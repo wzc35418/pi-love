@@ -21,7 +21,7 @@ python v1/run.py
 | `start-team-test.bat` | **测试专用**：临时库 `.tmp\team-test.sqlite3` + 端口 `8001`，自动打开主应用 `http://127.0.0.1:8001/` 和 Lab `http://127.0.0.1:8001/lab.html`；**不碰默认库**。加参数 `fresh` 可重建临时库（先关闭旧的 team test 服务窗口） |
 | `start-v1.bat` | 默认库、端口 `8000`，打开主应用；服务已在运行则只打开浏览器 |
 | `start-lab.bat` | 打开 Lab `/lab.html`（服务未启动会先启动） |
-| `verify-v1.bat` | 跑独立 QA 门禁（39 tests + 21 live checks；使用临时库/端口，不碰默认库） |
+| `verify-v1.bat` | 跑独立 QA 门禁（40 tests + 21 live checks；使用临时库/端口，不碰默认库） |
 
 > bat 会打开一个服务控制台窗口（`pi-love v1 server` / `pi-love team test server`）；保持它打开，Ctrl+C 或关窗口即停止。手动命令方式（不使用 bat）仍见下文。
 >
@@ -37,6 +37,8 @@ python v1/run.py
 | `PI_LOVE_SEED_ON_START` | `1` | 首次启动是否自动 seed |
 | `PI_LOVE_ENABLE_DEMO_LOGIN` | `1` | 本地一键演示登录后门；生产必须关闭 |
 | `PI_LOVE_LLM_BASE_URL` / `PI_LOVE_LLM_API_KEY` / `PI_LOVE_LLM_MODEL` | 空 | 可选：OpenAI-compatible 抽取；不配置时使用本地确定性抽取 |
+| `PI_LOVE_AI_BASE_URL` / `PI_LOVE_AI_MODEL` | `https://api.deepseek.com` / `deepseek-chat` | 可选：AI 模拟「鲸鱼」使用的 DeepSeek 兼容接口与模型 |
+| `PI_LOVE_AI_DATA_DIR` | 与当前 SQLite 同目录 | 可选：`aiconfig` 与 `memory.md` 的存放目录（默认 `v1/data/`） |
 
 - 首次启动会自动创建 10 个演示账号、会话历史，并跑一次初始结算（让聊天列表立即出现动态差异）。
 - 重置演示数据：登录任一演示账号 → 管理页 →「重置演示数据」（或 `POST /api/admin/reset`）；会重建 DB 并回登录页。
@@ -57,6 +59,7 @@ python v1/run.py
 9. 关系预期：我的 → 设为 `friend_only`；让一个 `romance_only` 的候选（或另一演示账号）不再出现在推荐；聊天仍正常。
 10. 管理页（登录演示账号后底部/入口）：显示逻辑日期；「运行本日结算」→ 看 jobs 里 outcomes（processed / skipped_no_messages / skipped_not_effective / frozen / failed）；「时间旅行 +1 天」→ 再结算 → 苏小满卡片更淡；「重置演示数据」→ 恢复 seed。日志里有「未开启匹配不抽取；关闭后停止更新，重新开启会补算窗口内关闭期间的消息，已有派生保留」的说明。
 11. 注册新用户 → 11 题问卷（可跳过；Likert 1–7、滑块 0–1、多选、开放题）→ 画像摘要只读 → 推荐 → 聊天；没有修改画像入口。
+12. AI 模拟：我的 → 填入 DeepSeek API Key（缺失/错误提示「请输入正确api」，成功提示「接入成功」）→ 推荐顶部出现「鲸鱼」→ 开始聊天后鲸鱼由 API 回复；`aiconfig` 记录画像/关系预期/聊天偏好与角色卡，`memory.md` 每轮追加聊天记忆。角色卡默认「温柔大姐姐」，可切换「知心大哥哥 / 可靠的前辈」，也可添加/删除自定义角色卡（删除后 aiconfig 同步移除）。角色卡上方可「导出 memory」「读取外部 memory」「清除 memory」；清除会先弹红色确认按钮的弹窗，确认后同时清除当前用户 memory 与和「鲸鱼」的本地聊天记录（其他用户不受影响）。
 
 > 说明：演示使用**逻辑日期**（seed 当天 = 实际当天）。结算窗口为 `T-7..T-1`；所以当天新发的消息要在管理页「时间旅行 +1 天」后再运行结算才会进入窗口。这是刻意保留的「日结」语义，不是 bug。
 
@@ -71,7 +74,7 @@ python v1/run.py
 | `#/chat/{conversation_id}` | 1:1 聊天、账号级匹配开关、话题、好友、隐藏/结束/恢复、屏蔽/举报 |
 | `#/contacts` | 好友/通讯录 |
 | `#/history` | 隐藏/结束历史与恢复 |
-| `#/me` | 只读画像摘要、匹配开关、关系预期、亲近/互补倾向、已屏蔽列表、退出 |
+| `#/me` | 只读画像摘要、匹配开关、AI 模拟（DeepSeek）、关系预期、亲近/互补倾向、已屏蔽列表、退出 |
 | `#/admin` | 管理员：逻辑日期、会话状态、结算、时间旅行、重置、jobs 日志；顶部有「打开算法调试台（宽屏）」入口 |
 | `/lab.html` | 管理员独立桌面控制台：画像 / 匹配 / 会话 / 抽取 / 参数与维度（`docs/v1/LAB.md`；内部数值仅管理员可见） |
 
@@ -106,7 +109,7 @@ python -m unittest discover -s v1/backend/tests -t .
 
 **队友测试清单**：[`docs/v1/TEAM-TEST-CHECKLIST.md`](../docs/v1/TEAM-TEST-CHECKLIST.md)（含启动、账号、分工、逐项勾选、缺陷模板、回填表；建议用临时 DB 测试）。
 
-最终结果见 [`docs/v1/verification-report.md`](../docs/v1/verification-report.md)（v1.1 追加见 §8）；独立 QA 报告见 [`docs/v1/QA-REPORT.md`](../docs/v1/QA-REPORT.md)（§11 为 Lab + 固定面板）；接口契约见 [`docs/v1/CONTRACT.md`](../docs/v1/CONTRACT.md)；Lab 契约见 [`docs/v1/LAB.md`](../docs/v1/LAB.md)。v1.1 门禁：**39 tests + 21/21 live checks PASS**；真实浏览器截图在 [`docs/v1/screenshots/`](../docs/v1/screenshots/)。
+最终结果见 [`docs/v1/verification-report.md`](../docs/v1/verification-report.md)（v1.1 追加见 §8）；独立 QA 报告见 [`docs/v1/QA-REPORT.md`](../docs/v1/QA-REPORT.md)（§11 为 Lab + 固定面板）；接口契约见 [`docs/v1/CONTRACT.md`](../docs/v1/CONTRACT.md)；Lab 契约见 [`docs/v1/LAB.md`](../docs/v1/LAB.md)。v1.1 门禁：**40 tests + 21/21 live checks PASS**；真实浏览器截图在 [`docs/v1/screenshots/`](../docs/v1/screenshots/)。
 
 ## v1 与生产目标的已知偏差（诚实说明）
 
@@ -119,6 +122,6 @@ python -m unittest discover -s v1/backend/tests -t .
 
 ## 自测与限制
 
-- 当前环境无 PostgreSQL/Docker；v1 由 **独立 QA 的 API 端到端 + Lab 权限/只读测试（39 tests）+ Node 前端自测（414）+ 真实启动 smoke（21 live checks）** 验收；owner 自测为 engine 56 / backend 35。
+- 当前环境无 PostgreSQL/Docker；v1 由 **独立 QA 的 API 端到端 + Lab 权限/只读测试（40 tests）+ Node 前端自测（429）+ 真实启动 smoke（21 live checks）** 验收；owner 自测为 engine 56 / backend 36。
 - Lead 已在本机用 **Edge headless + puppeteer-core** 实测主应用固定面板、聊天输入固定、390×844 移动端、Lab 五区与抽取预览，截图归档在 `docs/v1/screenshots/`（`docs/v1/verification-report.md` §8.3）。**人工触屏/滚动惯性与视觉偏好仍需你在本机过一遍**；真实的 `PI_LOVE_LLM_*` provider、`failed` outcome 与并发仍未验证（见最终报告 §8.5）。
 - 任何异常请先看终端输出与 `GET /api/admin/state` / jobs；删掉 `v1/data/v1.sqlite3` 或管理页重置可恢复初始 seed（会清空当前本地演示数据，包含你已创建的会话；请先确认）。

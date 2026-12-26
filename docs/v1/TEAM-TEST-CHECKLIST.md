@@ -15,7 +15,7 @@
 - **`start-team-test.bat fresh`**：先清空该临时库再启动（需要先关闭上一个 `pi-love team test server` 窗口）。
 - **`start-v1.bat`**：日常演示，用默认库、端口 8000 打开主应用。
 - **`start-lab.bat`**：打开 Lab（默认 8000；服务未启动会先启动）。
-- **`verify-v1.bat`**：跑独立 QA 门禁（39 tests + 21 live checks）。
+- **`verify-v1.bat`**：跑独立 QA 门禁（40 tests + 21 live checks）。
 - bat 会打开一个服务黑色控制台窗口；保持它打开，关窗口或 Ctrl+C 即停。**用 team-test 时是一套独立的临时库/端口（8001）**，与下面手动命令的 8000 是两套环境，数据互不影响。
 
 ### 手动启动（推荐用临时数据库，不碰默认数据）
@@ -68,7 +68,7 @@ python v1/run.py
 - [ ] 管理页可打开，顶部有「打开算法调试台（宽屏）」；点开 `/lab.html` 能加载并显示「当前账号：林夏（lin）· 管理员」
 - [ ] 桌面 1440×900：面板固定 430px 宽、高度约 852px；整个页面不滚动，只有面板内容区滚动（详见 §3）
 - [ ] 移动端 390×844：面板全屏、内容区可滚动；登录页/问卷页可以滚到底
-- [ ] （开发/测试同学）在仓库根执行 `python scripts/verify_v1.py`，或双击 `verify-v1.bat` → 末尾 `V1 QA RESULT: PASS`（应为 39 tests + 21/21 live checks）
+- [ ] （开发/测试同学）在仓库根执行 `python scripts/verify_v1.py`，或双击 `verify-v1.bat` → 末尾 `V1 QA RESULT: PASS`（应为 40 tests + 21/21 live checks）
 
 ---
 
@@ -173,6 +173,16 @@ python v1/run.py
 - [ ] 「时间旅行 +1 天」：逻辑日期更新；不会自动结算；再运行结算按新窗口计算
 - [ ] 「重置演示数据」：回到 seed（10 账号/4 会话/初始 job）；旧登录 Cookie 失效；**此操作只应在临时库做**
 - [ ] `GET /api/admin/state` / `GET /api/admin/jobs` 等管理接口对非管理员 403、未登录 401（开发同学可用 curl/DevTools 验证）
+
+### 2.10 AI 模拟（DeepSeek / 鲸鱼）
+
+- [ ] 我的 → AI 模拟：未填 Key / 错 Key 提示「请输入正确api」；正确 Key 提示「接入成功」
+- [ ] 接入成功后推荐顶部出现「鲸鱼」；其他未启用账号看不到鲸鱼
+- [ ] 与鲸鱼聊天，用户消息与鲸鱼回复都会入库；鲸鱼回复由 DeepSeek 代理
+- [ ] `aiconfig` 包含当前用户关系预期、画像、聊天偏好、默认三张角色卡与当前角色卡；`memory.md` 每轮追加记录
+- [ ] 角色卡可切换（温柔大姐姐 / 知心大哥哥 / 可靠的前辈），可添加/删除自定义卡；删除后 aiconfig 同步移除
+- [ ] 角色卡上方「导出 memory」得到当前用户 memory 文件；「读取外部 memory」可导入当前用户段落；「清除 memory」弹出取消/红色确定按钮，确认后清除当前用户 memory 以及与「鲸鱼」的本地聊天记录
+- [ ] 关闭 AI 模拟后鲸鱼从推荐消失，给鲸鱼发消息返回 409 `ai_disabled`
 
 ---
 
@@ -290,18 +300,18 @@ python scripts/verify_v1.py
 # 算法桥自测（应 56 tests OK）
 python -m unittest discover -s v1/engine/tests -t .
 
-# 后端自测（应 35 tests OK）
+# 后端自测（应 36 tests OK）
 python -m unittest discover -s v1/backend/tests -t .
 
-# 前端 Node 自测（应 414 passed / 0 failed）
+# 前端 Node 自测（应 429 passed / 0 failed）
 node v1/web/qa/selftest.js
 
 # 所有前端 JS 语法检查
 node --check v1/web/js/app.js; node --check v1/web/js/lab.js; node --check v1/web/js/views.js
 ```
 
-- [ ] `verify_v1.py` 末尾显示 `V1 QA RESULT: PASS`（**39 tests + 21/21 live checks**）
-- [ ] 三套 owner 自测数字符合：engine **56**、backend **35**、web **414**
+- [ ] `verify_v1.py` 末尾显示 `V1 QA RESULT: PASS`（**40 tests + 21/21 live checks**）
+- [ ] 三套 owner 自测数字符合：engine **56**、backend **36**、web **429**
 - [ ] 重复运行 `verify_v1.py` 不因旧临时 DB/端口残留失败
 - [ ] 手动启动 `python v1/run.py` 默认端口可访问，不依赖 `verify_v1.py` 的临时环境
 - [ ] 运行测试后默认库 `v1/data/v1.sqlite3` 未被改动（校验文件大小/时间或直接打开看会话数不变）

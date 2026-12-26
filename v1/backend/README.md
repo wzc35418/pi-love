@@ -33,7 +33,7 @@ python -m unittest discover -s v1/backend/tests -t . -v
 
 `tests/test_backend.py` uses `starlette.testclient.TestClient` + `unittest`
 against a private SQLite file under `.tmp/` and resets the demo state before
-each test. It currently has 27 test methods / ~500 assertions covering auth
+each test. It currently has 28 test methods / ~500 assertions covering auth
 (register/login/demo/logout), questionnaire shape + validation + lock,
 recommendations red-line scan, conversations/messages polling/idempotency,
 account-level matching toggle (default on) + opt-out, one-sided profile update,

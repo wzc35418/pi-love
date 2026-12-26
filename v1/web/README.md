@@ -131,7 +131,7 @@ python v1/run.py
 node v1/web/qa/selftest.js
 ```
 
-当前结果：**414 passed, 0 failed**（`ALL CHECKS PASSED`）。所有 JS（`api.js`、`router.js`、`views.js`、`app.js`、`lab.js`）也用 `node --check` 通过。
+当前结果：**429 passed, 0 failed**（`ALL CHECKS PASSED`）。所有 JS（`api.js`、`router.js`、`views.js`、`app.js`、`lab.js`）也用 `node --check` 通过。
 
 覆盖（14 组）：`api.js` 全部 40+ 端点的路径 / 方法 / JSON body / `credentials: 'same-origin'` / 无 Bearer / 错误规范化（409/403/500/网络失败/空响应）；`router.js` 解析、守卫、`addDays`（跨月跨年闰年）；`views.js` 转义、头像安全 URL、时间/透明度/标签/文案 helpers；登录、问卷五类题型与 payload 校验、推荐/详情、会话列表（**保持服务端顺序、opacity 逐卡、好友 1.00、地板 0.20、低存在感仍在**）、聊天（消息按 seq 排序、去重、转义、气泡无 opacity、好友禁用隐藏/结束及原因、同意/撤回/好友 pending/隐藏/结束/已结束 composer 禁用、话题）、通讯录/历史/我的（只读、滑块无数值、管理员入口）、管理端（逻辑日期、五类 outcome + counts、callout、管理员专属动态值、非管理员无权限页）、弹层、静态红线（无外网 URL / 无 inline script / 无外部字体图片 / 无 inline event handler / CSS 气泡 opacity 固定 / 仅 api.js 发起 fetch / 全部 `data-action` 有 handler / 表单与 input 接线 / 轮询间隔与 after_seq / 禁出字段与敏感词扫描 / 无旧 outcome 码残留）；**第 13 组主应用固定面板**：`html/body`、`.app`、`.app-frame`、`.page`、`.topbar`、`.tabbar`、`.chat-composer`、`.sheet`、`.toast-root` 的固定/滚动断言，桌面 430×min(880,100dvh−48)、无 560px 小视口裁剪、登录/问卷内滚修复、`mainEl/scrollY/setScrollY` 与路由回顶/聊天滚底/气泡 opacity 1；**第 14 组算法调试台**：lab API 13 个调用路径/方法/body/凭据断言与 10 类禁止公开端点断言、401/403/422/网络错误、hash 路由与 `prevDay`、`orderCandidates`、gate reasons 对象/字符串兼容与未覆盖 code 回退、auth/header/登录/无权限/错误提示（不渲染数据）、画像/匹配/会话/抽取/参数与维度五区模板（含真实最终形状 fixtures）、XSS 转义、raw JSON `<pre>` 与复制按钮、固定视口 CSS 断言、无外网/无 inline script/无 inline handler。
 

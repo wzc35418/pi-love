@@ -45,6 +45,25 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toastEl.innerHTML = ''; }, 3400);
   }
+  function downloadTextFile(filename, text) {
+    var blob = new Blob([text || ''], { type: 'text/markdown;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'memory.md';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  function readTextFile(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || '')); };
+      reader.onerror = function () { reject(new Error('读取文件失败')); };
+      reader.readAsText(file);
+    });
+  }
   function closeModal() {
     state.ui.modal = null;
     if (overlayEl) overlayEl.innerHTML = '';
@@ -507,13 +526,15 @@
       var res = await api.sendMessage(id, body, genClientId());
       if (!(state.route && state.route.name === 'chat' && state.route.conversationId === id)) { sending = false; return; }
       if (res && res.message) {
-        state.chat.messages = V.mergeMessages(state.chat.messages, [res.message]);
+        var sentBatch = [res.message].concat(res.reply ? [res.reply] : []);
+        state.chat.messages = V.mergeMessages(state.chat.messages, sentBatch);
         state.ui.chatDraft = '';
         input.value = '';
         autoGrow(input);
         updateChatMessages();
         var sentMain = mainEl();
         if (sentMain) sentMain.scrollTop = sentMain.scrollHeight;
+        if (res.ai_error) showToast(res.ai_error, 'error');
       } else {
         await pollChat().catch(function () {});
         state.ui.chatDraft = '';
@@ -745,6 +766,126 @@
         if (state.route.name === 'chat') await refreshChatCard();
         else renderPreserveScroll();
       } catch (e) { throw e; }
+      return;
+    }
+    if (action === 'enable-ai') {
+      var keyInput = document.getElementById('ai-api-key');
+      var aiKey = keyInput ? keyInput.value.trim() : '';
+      if (!aiKey) {
+        showToast('请输入正确api', 'error');
+        if (keyInput) keyInput.focus();
+        return;
+      }
+      el.disabled = true;
+      try {
+        var aiRes = await api.enableAi(aiKey);
+        await refreshMe();
+        showToast((aiRes && aiRes.message) || '接入成功', 'ok');
+        if (state.route.name === 'me') renderPreserveScroll();
+      } catch (e) {
+        el.disabled = false;
+        showToast((e && e.message) || '请输入正确api', 'error');
+      }
+      return;
+    }
+    if (action === 'disable-ai') {
+      try {
+        await api.disableAi();
+        await refreshMe();
+        showToast('已关闭 AI 模拟；推荐中不再显示「鲸鱼」。', 'ok');
+        if (state.route.name === 'me') renderPreserveScroll();
+      } catch (e) { throw e; }
+      return;
+    }
+    if (action === 'select-role-card') {
+      var cardId = el.getAttribute('data-card-id');
+      if (!cardId) return;
+      try {
+        await api.selectRoleCard(cardId);
+        await refreshMe();
+        showToast('已切换角色卡；下一次对话会按新角色卡进行。', 'ok');
+        if (state.route.name === 'me') renderPreserveScroll();
+      } catch (e) { throw e; }
+      return;
+    }
+    if (action === 'add-role-card') {
+      function pickValue(id) {
+        var node = document.getElementById(id);
+        return node ? node.value.trim() : '';
+      }
+      var cardPayload = {
+        name: pickValue('role-card-name'),
+        description: pickValue('role-card-description'),
+        personality: pickValue('role-card-personality'),
+        scenario: pickValue('role-card-scenario'),
+        first_mes: pickValue('role-card-first-mes'),
+        mes_example: pickValue('role-card-mes-example')
+      };
+      if (!cardPayload.name) {
+        showToast('请填写角色名。', 'error');
+        var nameNode = document.getElementById('role-card-name');
+        if (nameNode) nameNode.focus();
+        return;
+      }
+      el.disabled = true;
+      try {
+        await api.addRoleCard(cardPayload);
+        await refreshMe();
+        showToast('已添加并选中自定义角色卡。', 'ok');
+        if (state.route.name === 'me') renderPreserveScroll();
+      } catch (e) {
+        el.disabled = false;
+        showToast((e && e.message) || '角色卡没有添加成功。', 'error');
+      }
+      return;
+    }
+    if (action === 'open-delete-role-card') {
+      openModal({
+        type: 'delete-role-card',
+        name: el.getAttribute('data-name') || '角色卡',
+        cardId: el.getAttribute('data-card-id') || ''
+      });
+      return;
+    }
+    if (action === 'confirm-delete-role-card') {
+      var drm = state.ui.modal || {};
+      var delCardId = el.getAttribute('data-card-id') || drm.cardId || '';
+      closeModal();
+      if (!delCardId) return;
+      try {
+        await api.deleteRoleCard(delCardId);
+        await refreshMe();
+        showToast('已删除角色卡；aiconfig 已同步移除。', 'ok');
+        if (state.route.name === 'me') renderPreserveScroll();
+      } catch (e) { throw e; }
+      return;
+    }
+    if (action === 'open-clear-memory') {
+      openModal({ type: 'clear-memory' });
+      return;
+    }
+    if (action === 'confirm-clear-memory') {
+      closeModal();
+      try {
+        await api.clearAiMemory();
+        showToast('当前用户的 memory 和与鲸鱼的本地聊天记录已清除。', 'ok');
+      } catch (e) { throw e; }
+      return;
+    }
+    if (action === 'export-memory') {
+      try {
+        var memExport = await api.getAiMemory();
+        downloadTextFile(
+          (memExport && memExport.filename) || 'memory.md',
+          (memExport && memExport.content) || ''
+        );
+        showToast('memory 已导出。', 'ok');
+      } catch (e) { throw e; }
+      return;
+    }
+    if (action === 'import-memory') {
+      var memFileInput = document.getElementById('ai-memory-file');
+      if (memFileInput) memFileInput.click();
       return;
     }
     if (action === 'friend-request') {
@@ -1188,6 +1329,20 @@
     if (!t || !t.matches) return;
     if (t.matches('[data-input="pref-slider"]')) {
       savePreference(t.value);
+      return;
+    }
+    if (t.id === 'ai-memory-file') {
+      var memFile = t.files && t.files[0];
+      t.value = '';
+      if (!memFile) return;
+      readTextFile(memFile).then(function (text) {
+        return api.importAiMemory(text);
+      }).then(function () {
+        showToast('外部 memory 已读取并生效。', 'ok');
+      }).catch(function (err) {
+        if (err && err.status === 401) return handle401();
+        showToast((err && err.message) || 'memory 导入失败。', 'error');
+      });
     }
   });
 

@@ -35,3 +35,7 @@ v1/**/__pycache__/
 
 # Upstream watcher / DSH schedule generated reports (keep auto-pull working tree clean)
 docs/v1/upstream-watch/
+
+# Local play-package artifacts (generated zips / extracted demo folders)
+pi-love-play/
+pi-love-play.zip

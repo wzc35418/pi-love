@@ -731,11 +731,37 @@
     var blocks = state.meBlocks && Array.isArray(state.meBlocks.data) ? state.meBlocks.data : [];
     var blocksError = state.meBlocks && state.meBlocks.error;
     var unreadTotal = Number(m.unread_total) || 0;
+    var aiSim = (m.ai_simulation && typeof m.ai_simulation === 'object') ? m.ai_simulation : {};
+    var aiEnabled = !!aiSim.enabled;
+    var aiCards = Array.isArray(aiSim.role_cards) ? aiSim.role_cards : [];
+    var selectedCardId = aiSim.selected_role_card_id || 'gentle_sister';
     var expectOpts = [
       { mode: 'open', title: '顺其自然', desc: '不设限，让相处慢慢决定。' },
       { mode: 'friend_only', title: '只交朋友', desc: '作为明确的期待：和想找伴侣的人不互相推荐。' },
       { mode: 'romance_only', title: '期待发展关系', desc: '作为明确的期待：和只交朋友的人不互相推荐。' }
     ];
+    var roleCardsHtml = aiCards.length ? '<div class="role-card-list" id="role-card-list">' + aiCards.map(function (card) {
+      var isSelected = card.id === selectedCardId;
+      var isCustom = !!card.is_custom;
+      return '<div class="role-card-option' + (isSelected ? ' is-selected' : '') + '" data-card-id="' + esc(card.id) + '">' +
+        '<div class="section__head"><h3>' + esc(card.name || '角色卡') + '</h3><span class="badge ' + (isSelected ? 'badge--ok' : (isCustom ? 'badge--warn' : 'badge--quiet')) + '">' + (isSelected ? '当前使用' : (isCustom ? '自定义' : '内置')) + '</span></div>' +
+        (card.description ? '<p class="note">' + esc(card.description) + '</p>' : '') +
+        (card.source ? '<p class="note muted">参考：' + esc(card.source) + '</p>' : '') +
+        (card.first_mes ? '<p class="note"><strong>开场白：</strong>' + esc(card.first_mes) + '</p>' : '') +
+        '<div class="chat-actions">' +
+        (isSelected ? '<span class="badge badge--ok">正在使用</span>' : '<button type="button" class="btn btn--secondary btn--small" data-action="select-role-card" data-card-id="' + esc(card.id) + '">使用这张卡</button>') +
+        (isCustom ? '<button type="button" class="btn btn--ghost btn--small" data-action="open-delete-role-card" data-card-id="' + esc(card.id) + '" data-name="' + esc(card.name || '角色卡') + '">删除</button>' : '') +
+        '</div></div>';
+    }).join('') + '</div>' : '';
+    var addCardHtml = '<details class="role-card-add"><summary>添加自定义角色卡</summary>' +
+      '<label class="field"><span class="field__label">角色名（name，必填）</span><input class="input" id="role-card-name" maxlength="30" placeholder="例如：爱操心的邻居姐姐"></label>' +
+      '<label class="field"><span class="field__label">description（角色描述）</span><textarea class="textarea" id="role-card-description" rows="2" maxlength="1000" placeholder="她是谁、过着怎样的生活、和你的关系"></textarea></label>' +
+      '<label class="field"><span class="field__label">personality（性格与说话方式）</span><textarea class="textarea" id="role-card-personality" rows="2" maxlength="600" placeholder="温柔、嘴硬心软、偶尔冷幽默……"></textarea></label>' +
+      '<label class="field"><span class="field__label">scenario（相处场景）</span><textarea class="textarea" id="role-card-scenario" rows="2" maxlength="600" placeholder="你们在哪里、因为什么认识"></textarea></label>' +
+      '<label class="field"><span class="field__label">first_mes（开场白）</span><textarea class="textarea" id="role-card-first-mes" rows="2" maxlength="600" placeholder="她开口说的第一句话"></textarea></label>' +
+      '<label class="field"><span class="field__label">mes_example（对话示例）</span><textarea class="textarea" id="role-card-mes-example" rows="3" maxlength="1500" placeholder="用 &lt;START&gt; 分段，写出 {{user}} 与 {{char}} 的对话"></textarea></label>' +
+      '<div class="chat-actions"><button type="button" class="btn btn--primary btn--small" data-action="add-role-card">添加并选中</button></div>' +
+      '<p class="note">字段参照酒馆 AI 角色卡（name / description / personality / scenario / first_mes / mes_example）。自定义卡只属于你，可手动删除；删除后 aiconfig 会同步移除它。</p></details>';
     return frame(state, 'me',
       '<div class="page-head"><div><h1>我的</h1><p>' + esc(m.logical_date || '') + ' · 只读画像与偏好</p></div></div>' +
       '<section class="card"><div class="me-head">' + avatar(user, 'lg') +
@@ -751,6 +777,21 @@
       '<section class="card"><div class="section__head"><h2>匹配功能</h2><span class="badge ' + (matchingOn ? 'badge--ok' : 'badge--quiet') + '">' + (matchingOn ? '已开启' : '已关闭') + '</span></div>' +
       '<p class="note">默认开启，可随时关闭。开启后，你发出的消息会用于更新你自己的画像；只有双方都开启的会话才会计算卡片动态。关闭期间不更新，重新开启后会把结算窗口内关闭期间的消息补算进来。</p>' +
       '<div class="chat-actions"><button type="button" class="btn ' + (matchingOn ? 'btn--secondary' : 'btn--primary') + ' btn--small" data-action="toggle-matching">' + (matchingOn ? '关闭匹配' : '开启匹配') + '</button></div></section>' +
+
+      '<section class="card" id="ai-simulation"><div class="section__head"><h2>AI 模拟</h2><span class="badge ' + (aiEnabled ? 'badge--ok' : 'badge--quiet') + '">' + (aiEnabled ? '已接入' : '未接入') + '</span></div>' +
+      '<p class="note">输入 DeepSeek API Key 并启用后，推荐里会出现 AI 伙伴「鲸鱼」。接入成功后会生成本机文件 <code>aiconfig</code> 与 <code>memory.md</code>：前者记录你的画像、关系预期、聊天偏好和 AI 角色设定，后者记录每轮对话记忆。</p>' +
+      '<label class="field"><span class="field__label">DeepSeek API Key</span><input class="input" id="ai-api-key" type="password" autocomplete="off" placeholder="' + (aiEnabled ? '已接入；输入新的 Key 可更新' : 'sk-...') + '"></label>' +
+      '<div class="chat-actions"><button type="button" class="btn btn--primary btn--small" data-action="enable-ai">' + (aiEnabled ? '更新 API' : '接入并启用') + '</button>' +
+      (aiEnabled ? '<button type="button" class="btn btn--secondary btn--small" data-action="disable-ai">关闭 AI 模拟</button>' : '') + '</div>' +
+      '<p class="note" style="margin-top:8px;">API Key 只保存在本机数据库，不写入 aiconfig / memory.md。未输入或 Key 不正确时会提示「请输入正确api」。</p>' +
+      '<div class="memory-tools" id="ai-memory-tools"><div class="section__head"><h3>Memory</h3><span class="muted small">当前用户</span></div>' +
+      '<p class="note">memory.md 记录你与鲸鱼的每轮聊天。清除、导出和读取外部 memory 只影响当前用户段落，其他用户的记忆不受影响。</p>' +
+      '<div class="chat-actions"><button type="button" class="btn btn--secondary btn--small" data-action="export-memory">导出 memory</button>' +
+      '<button type="button" class="btn btn--secondary btn--small" data-action="import-memory">读取外部 memory</button>' +
+      '<button type="button" class="btn btn--ghost btn--small" data-action="open-clear-memory">清除 memory</button></div>' +
+      '<input type="file" id="ai-memory-file" accept=".md,.txt,text/markdown,text/plain" hidden></div>' +
+      '<div class="role-card-head"><h3>角色卡</h3><span class="muted small">默认使用「温柔大姐姐」；角色卡会写入 aiconfig，供 DeepSeek 初始化人格</span></div>' +
+      roleCardsHtml + addCardHtml + '</section>' +
 
       '<section class="card"><div class="section__head"><h2>关系预期</h2><span class="muted small">冲突时会直接排除推荐</span></div>' +
       '<div class="segment" role="group" aria-label="关系预期">' + expectOpts.map(function (o) {
@@ -970,6 +1011,14 @@
       title = '删除好友？';
       body = '<p>删除后，你和 ' + name + ' 会互相从通讯录移除，会话不再置顶，也不再保持好友的全亮展示；之后可以重新加好友。</p><p>聊天记录、消息、匹配状态和已有动态都会保留，普通聊天照常，删除好友也不会自动屏蔽对方。</p>';
       confirmAction = 'confirm-unfriend'; actions = '<button type="button" class="btn btn--danger btn--block" data-action="confirm-unfriend">删除好友</button><button type="button" class="btn btn--ghost btn--block" data-action="close-modal">取消</button>';
+    } else if (m.type === 'delete-role-card') {
+      title = '删除角色卡？';
+      body = '<p>确定删除自定义角色卡「' + name + '」吗？删除后 `aiconfig` 里这张卡的信息也会同步移除。</p><p>如果它正在使用中，会自动回退到默认角色卡「温柔大姐姐」。</p>';
+      actions = '<button type="button" class="btn btn--danger btn--block" data-action="confirm-delete-role-card" data-card-id="' + esc(m.cardId || '') + '">删除角色卡</button><button type="button" class="btn btn--ghost btn--block" data-action="close-modal">取消</button>';
+    } else if (m.type === 'clear-memory') {
+      title = '清除 memory？';
+      body = '<p>将清除当前用户的 memory 记录，以及与「鲸鱼」的本地会话和聊天记录（消息、会话卡片、派生动态）；其他用户的记忆和会话不受影响。</p><p>清除后，鲸鱼会忘记与你之间的历史对话，且无法恢复。</p>';
+      actions = '<button type="button" class="btn btn--danger btn--block" data-action="confirm-clear-memory">确定清除</button><button type="button" class="btn btn--ghost btn--block" data-action="close-modal">取消</button>';
     } else if (m.type === 'block') {
       title = '屏蔽 ' + name + '？';
       body = '<p>对方不会收到通知。你们不再出现在彼此的推荐里，后续也不会再被推荐。</p><p>会话与消息都会保留，普通聊天照常；屏蔽不会改变同意、好友关系或动态。本地演示版不提供解除屏蔽。</p>';

@@ -93,6 +93,24 @@
     setMatchingEnabled: function (enabled) {
       return request('PUT', '/api/me/matching-enabled', { body: { enabled: !!enabled } });
     },
+    enableAi: function (apiKey) {
+      return request('POST', '/api/me/ai/enable', { body: { api_key: apiKey } });
+    },
+    disableAi: function () { return request('POST', '/api/me/ai/disable'); },
+    selectRoleCard: function (cardId) {
+      return request('PUT', '/api/me/ai/role-card', { body: { card_id: cardId } });
+    },
+    addRoleCard: function (payload) {
+      return request('POST', '/api/me/ai/role-cards', { body: payload });
+    },
+    deleteRoleCard: function (cardId) {
+      return request('DELETE', '/api/me/ai/role-cards/' + qid(cardId));
+    },
+    getAiMemory: function () { return request('GET', '/api/me/ai/memory'); },
+    importAiMemory: function (content) {
+      return request('POST', '/api/me/ai/memory/import', { body: { content: content } });
+    },
+    clearAiMemory: function () { return request('POST', '/api/me/ai/memory/clear'); },
     getBlocks: function () { return request('GET', '/api/me/blocks'); },
 
     /* questions */

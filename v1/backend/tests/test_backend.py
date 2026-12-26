@@ -1003,7 +1003,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
-        self.assertIn("aiconfig-version: 8", aic)
+        self.assertIn("aiconfig-version: 9", aic)
         self.assertIn("【硬性输出规则】", aic)
         self.assertIn("反鱼八股", aic)
         self.assertIn("让用户来提问", aic)
@@ -1161,6 +1161,14 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(reply, "你好呀，今天怎么样？\n我挺想你的。")
         self.assertEqual(ai.split_ai_reply("一|二｜三||"), ["一", "二", "三"])
+        self.assertEqual(
+            ai.split_ai_reply("你好呀，林夏。今天过得怎么样？不想说也没关系，我先陪你坐一会儿。"),
+            ["你好呀，林夏。", "今天过得怎么样？", "不想说也没关系，我先陪你坐一会儿。"],
+        )
+        self.assertEqual(
+            ai.split_ai_reply("第一段。\n\n第二段。"),
+            ["第一段。", "第二段。"],
+        )
         self.assertEqual(ai.detect_relation_request("想和你交朋友"), "friend")
         self.assertEqual(ai.detect_relation_request("想和你处对象"), "partner")
         self.assertIsNone(ai.detect_relation_request("我不想和你处对象"))

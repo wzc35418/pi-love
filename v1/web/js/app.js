@@ -393,17 +393,18 @@
     var chrome = document.getElementById('chat-chrome');
     if (chrome) chrome.innerHTML = V.chatChrome(card, state);
     var ended = card.state === 'ended';
+    var canSend = card.can_send !== false && !ended;
     var input = document.getElementById('chat-input');
     var send = document.querySelector('[data-action="send-message"]');
     var hint = document.getElementById('chat-composer-hint');
     if (input) {
-      input.disabled = ended;
-      if (!ended && state.ui.chatDraft) input.value = state.ui.chatDraft;
+      input.disabled = !canSend;
+      if (canSend && state.ui.chatDraft) input.value = state.ui.chatDraft;
     }
-    if (send) send.disabled = ended;
+    if (send) send.disabled = !canSend;
     if (hint) {
       hint.textContent = V.composerHint(card);
-      hint.className = 'composer-hint' + ((ended || card.state === 'hidden') ? ' composer-hint--warn' : '');
+      hint.className = 'composer-hint' + ((!canSend || card.state === 'hidden') ? ' composer-hint--warn' : '');
     }
   }
   function startChatPolling() {

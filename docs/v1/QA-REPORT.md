@@ -7,6 +7,8 @@
 > 只写范围：`v1/tests/**`、`scripts/verify_v1.py`、`docs/v1/QA-REPORT.md`（运行日志与临时 DB 在 gitignored 的 `.tmp/`）
 > 未修改任何实现文件；未 git commit；`docs/v1/verification-report.md` 由 Lead 编写
 >
+> **Lead 收尾注（2026-12-26）：** v1.1 已提交并推送到 `origin/master`（`084f7e3`）；Lead 用真实 Edge headless 做了主应用固定面板/390×844/Lab 五区/抽取预览的渲染、交互与度量验证（`docs/v1/verification-report.md` §8.3、`docs/v1/screenshots/`），补充了本报告 §11.8 的「浏览器目视」项；人工触屏/滚动惯性仍建议用户本机过一遍。
+>
 > **v1.1 追加（Lab 算法调试台 + 固定面板，task-17，2026-12-26 下午）：见文末 §11。** 本文 §1–§10 是 v1.0 验收记录（26 tests / 12 live checks / engine 32 / backend 25 / web 252），保留原样；v1.1 最终门禁为 **39 tests + 21 live checks**（见 §11）。
 
 ---

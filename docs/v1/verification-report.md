@@ -253,7 +253,7 @@ python scripts/verify_v1.py
 # 脚本为临时验证脚本，不随仓库发货；截图已归档到 docs/v1/screenshots/
 ```
 
-- 基线 `74e2783` 已推送 `origin/master`；v1.1 收尾提交随后推送（见 `git log`）。
+- 基线 `74e2783`、v1.1 收尾 `084f7e3` 均已推送到 `origin/master`（2026-12-26）。
 - 默认数据库仍是 `v1/data/v1.sqlite3`（gitignored）；**未重置/覆盖用户当前 DB**，Lead 的浏览器验证使用临时 DB（`.tmp/browser*.sqlite3`）。
 - 契约：`docs/v1/LAB.md`；独立 QA：`docs/v1/QA-REPORT.md` §11；截图：`docs/v1/screenshots/`。
 

@@ -1,24 +1,17 @@
-# 上游更新监听（DSH 原生自动化任务）
+# 上游更新监听（手动检查流程）
 
-> 采用 **DSH 自带的 `schedule`（任务调度 / 自动化任务）**，不再使用外部 bat / 后台守护脚本。
-> 之前自定义的 `watch-upstream.bat`、`scripts/watch_upstream.py` 已移除：它们只能在后台拉取/测试/写文件，**不会唤醒或触发本会话回复**；DSH 原生调度会把到期提醒投递回**原会话**（会话空闲或冷启动时也会恢复），从而触发 agent 继续回复。
+> 原 **DSH 定时自动拉取任务已按用户要求删除**（2026-12-26 21:26，任务 ID `schedule-1e7fbcab-c8e5-41b3-a2fd-f7f79eef2a34`）。
+> 本文件保留为**手动/按需检查上游**的流程约定与报告格式；不再有后台定时任务自动触发。
+> 之前自定义的 `watch-upstream.bat`、`scripts/watch_upstream.py` 也已移除：它们只能在后台拉取/测试/写文件，不会唤醒本会话。
 
 ## 1. 当前配置
 
-- 已在本机 Web profile 启用可选实验 bundle：`@deepseek-ai/dsh-experimental-schedule-bundle`（原本默认未启用；已加入 `C:\Users\35828\.dsh\profiles\web\package.json` 的 `dsh.profile.bundles`，原文件备份为 `package.json.bak-schedule-<时间>`）。
-- 启用后本会话拥有 `schedule_create` / `schedule_list` / `schedule_update` / `schedule_delete` 工具；侧栏也会出现「自动化任务」页面（可搜索/编辑/删除/查看运行记录）。
-- 本会话已创建周期任务（绑定**本会话**）：
-  - 标题：`pi-love 上游更新监听（每 10 分钟）`
-  - ID：`schedule-1e7fbcab-c8e5-41b3-a2fd-f7f79eef2a34`
-  - 规则：`every_seconds = 600`（每 10 分钟，固定间隔，首次对齐创建时间）
-  - 到期时把调度 prompt 作为后续消息投递到本会话 → 触发 agent 执行本文件的「DSH 定时检查流程」并回复。
-- 查看/修改/停止：
-  - 对话里直接说「列出/暂停/改频率/删除上游监听」，agent 用 `schedule_list` / `schedule_update` / `schedule_delete` 操作；
-  - 或 Web 侧栏 →「自动化任务」→ 找到 `pi-love 上游更新监听（每 10 分钟）` → 编辑规则 / 查看运行记录 / 删除。
-  - 修改间隔用 `schedule_update` 传 `every_seconds`（最小 60 秒；间隔越短，触发 agent 轮次越频繁、token 开销越大）。
-- 说明：DSH Schedule 的「投递成功」只表示提醒已进入原会话收件箱、不代表模型已执行完成；本会话需要 DSH Web 宿主在运行。宿主重启后任务仍持久化；重复任务停机期间只补发最近一次错过的时点。若 profile 以后被重新初始化，需要在插件管理页「官方」分组重新启用「自动化任务」。
+- 本机 Web profile 仍启用 DSH 可选实验 bundle `@deepseek-ai/dsh-experimental-schedule-bundle`（用于需要时再创建任务）；本会话拥有 `schedule_create` / `schedule_list` / `schedule_update` / `schedule_delete` 工具，侧栏有「自动化任务」页面。
+- **当前没有活动中的上游监听定时任务**：原每 10 分钟任务已删除；如需要重新自动监听，对 agent 说「重新创建上游监听（每 N 分钟）」或使用 `schedule_create`。
+- 日常手动检查：对 agent 说「检查并拉取一下上游」，agent 按本文件 §2 流程执行；不需要定时任务。
+- 报告目录 `docs/v1/upstream-watch/` 已 gitignore，保留用于记录检查事件与问题。
 
-## 2. DSH 定时检查流程（agent 收到调度 prompt 后执行）
+## 2. 手动检查流程（按需执行）
 
 仓库：`D:\AgentProject\Hackson\pi-love`（如目录变化，以实际 workspace 为准）。
 
@@ -28,7 +21,7 @@
    git rev-parse HEAD
    git rev-parse FETCH_HEAD
    ```
-   - `HEAD == FETCH_HEAD`：没有新提交 → 只回复一行，例如 `上游无更新（HEAD 0f967b4，2026-12-26 17:50）`；**不运行测试、不写任何文件**。
+   - `HEAD == FETCH_HEAD`：没有新提交 → 只回复一行，例如 `上游无更新（HEAD 0af9b48，2026-12-26 21:30）`；**不运行测试、不写任何文件**。
    - fetch 失败：按 §3 写 `fetch-error` 文档并简短汇报。
 2. **工作区状态**
    - `git status --porcelain` 有未提交/未跟踪改动，且上游有新提交 → **不拉取、不覆盖、不 stash/reset**；写 `untestable-dirty` 文档（含 git status 输出），按 §3 更新日志并汇报。
@@ -53,7 +46,7 @@
 
 ## 3. 报告与问题文档（写到 gitignored 的本地目录）
 
-`docs/v1/upstream-watch/` 已加入 `.gitignore`：**故意不提交**，这样定时任务写报告/日志不会弄脏工作区，也不会阻塞下一次 `git fetch` / `merge --ff-only`。
+`docs/v1/upstream-watch/` 已加入 `.gitignore`：**故意不提交**，这样检查时写报告/日志不会弄脏工作区，也不会阻塞下一次 `git fetch` / `merge --ff-only`。
 
 ```text
 docs/v1/upstream-watch/
@@ -108,11 +101,11 @@ docs/v1/upstream-watch/
 - **不自动修复代码**：测试失败/无法测试只写文档，由人/另一个任务决定修复。
 - **不自动提交或推送**，不执行 `git reset --hard`、`git push --force`，不覆盖本地未提交改动。
 - **功能路径判定**以本文件 §2.4 为准；合同/算法契约变化（`CONTRACT.md`/`LAB.md`）也算功能路径。
-- **与启动脚本无关**：`start-v1.bat` / `start-team-test.bat` / `start-lab.bat` / `verify-v1.bat` 仍在；上游更新后手动测试前请重启运行中的服务窗口（定时任务不会杀/重启你的服务）。
-- 定时任务每次都会触发一个 agent 轮次并消耗 token；如果当前不需要监听，在「自动化任务」里停用/删除，或告诉 agent 删除。
-- 失败后不会在同一定时周期内重复拉取/重测；下一次调度按正常流程重新 `git fetch` 判断（若本地已更新到失败提交，可能再次触发测试；如需避免，先修复或暂时删除任务）。
-- 本文件是「被定时触发后的 agent」和人类共同遵循的约定；调整流程请先更新本文件。
+- **与启动脚本无关**：`start-v1.bat` / `start-team-test.bat` / `start-lab.bat` / `verify-v1.bat` 仍在；上游更新后手动测试前请重启运行中的服务窗口（检查流程不会杀/重启你的服务）。
+- 本流程现在不再自动触发；需要时由用户对 agent 发起（如「拉取一次上游并测试」）。
+- 如以后重新创建定时任务：每次触发都会占用一个 agent 轮次并消耗 token；不需要时在「自动化任务」里停用/删除。
+- 本文件是检查上游时 agent 和人类共同遵循的约定；调整流程请先更新本文件。
 
 ---
 
-*DSH 原生任务：`schedule-1e7fbcab-c8e5-41b3-a2fd-f7f79eef2a34` · 报告目录：`docs/v1/upstream-watch/`（gitignored）· 上一次自定义后台 watcher 已移除。*
+*原 DSH 定时任务（`schedule-1e7fbcab-c8e5-41b3-a2fd-f7f79eef2a34`）已于 2026-12-26 21:26 删除 · 报告目录：`docs/v1/upstream-watch/`（gitignored）· 自定义后台 watcher 已移除。*

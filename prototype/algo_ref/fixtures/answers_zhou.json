@@ -1,0 +1,25 @@
+{
+  "user_id": "zhou",
+  "day": "2026-01-01",
+  "note": "固定样例：用户 zhou 的首轮问卷答案（与 lin 价值观相近、兴趣与节奏互补）",
+  "answers": {
+    "Q01": 5,
+    "Q02": 5,
+    "Q03": 0.65,
+    "Q04": 0.4,
+    "Q05": 0.4,
+    "Q06": [
+      "interests.cooking",
+      "interests.film",
+      "interests.music",
+      "interests.pets"
+    ],
+    "Q07": [
+      "interests.cooking",
+      "interests.music"
+    ],
+    "Q08": 2,
+    "Q09": 0.3,
+    "Q10": 0.8
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "user_id": "lin",
+  "day": "2026-01-01",
+  "note": "固定样例：用户 lin 的首轮问卷答案（11 题中答 10 题；Q11 开放题跳过）",
+  "answers": {
+    "Q01": 7,
+    "Q02": 6,
+    "Q03": 0.8,
+    "Q04": 0.7,
+    "Q05": 0.6,
+    "Q06": [
+      "interests.outdoors",
+      "interests.reading",
+      "interests.music",
+      "interests.travel"
+    ],
+    "Q07": [
+      "interests.reading",
+      "interests.travel"
+    ],
+    "Q08": 6,
+    "Q09": 0.7,
+    "Q10": 0.4
+  }
+}

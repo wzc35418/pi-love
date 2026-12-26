@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node
+node_modules/
+.next/
+dist/
+out/
+
+# Local config & secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Temporary demo captures
+*.tmp
+
+# v1 local runtime / scratch
+v1/data/
+v1/**/__pycache__/
+.vendor/
+.npm-cache/
+.pip-cache/
+.tmp/

@@ -1,0 +1,374 @@
+# pi-love v1 本地可验收版 · 接口与集成约定（冻结）
+
+> 目标：在 48h × 2 人 + AI 的原型阶段内，把静态原型推进为**可一键运行的本地全栈 v1**。
+> 本文件是后端（`v1/backend/`）、算法桥（`v1/engine/`）、前端（`v1/web/`）与 QA（`v1/tests/`、`scripts/verify_v1.py`）之间的唯一接口约定；如实现需要偏离，先由 owner 通知 Lead，并同步本文件与受影响方。
+> 日期：2026-12-26；状态：冻结。
+
+## 0. 运行形态
+
+- 启动：`python v1/run.py`（仓库根目录 `pi-love/`），默认监听 `http://127.0.0.1:8000`；环境变量 `PI_LOVE_PORT` 可覆盖端口。
+- 后端：Starlette + uvicorn（本机已安装；**不要求 pip install**；不要求 Docker / PostgreSQL）。
+- 持久化：SQLite，文件默认 `v1/data/v1.sqlite3`（可用 `PI_LOVE_DB_PATH` 覆盖），启动时自动建表；测试用独立临时 DB。
+- 前端：`v1/web/` 纯静态 HTML/CSS/JS（无构建、无外网依赖），由后端同源托管在 `/`；所有 API 在 `/api/*`。
+- 认证：**HttpOnly 会话 Cookie** `pilove_session`（SameSite=Lax；本地演示；不要求 Bearer）；所有 `/api/*`（除登录、注册、演示账号列表、头像）要求已登录。
+- 时间：v1 使用**逻辑日期** `logical_date`（`YYYY-MM-DD`，存于设置表）。所有应用内"现在"= `logical_date` + 当前本机时分秒，格式 `YYYY-MM-DDTHH:MM:SS`（naive 本地时间字符串，**无时区**，可直接按字符串比较/排序）。管理端可时间旅行修改 `logical_date`。
+- 响应：JSON；错误统一 `{ "error": { "code": "...", "message": "中文提示" } }`，HTTP 400/401/403/404/409/422/500。前端只展示 `message`，按 `code` 做分支（可选）。
+- 管理员：种子演示账号 `is_admin=1`；通过注册新建的账号 `is_admin=0`。所有 `/api/admin/*` 要求已登录 + `is_admin=1`，否则 403。
+- 本版本不做：真实 WebSocket（用轮询）、真实第三方 LLM 必须可用、邮箱验证/找回密码、审核后台、pgvector/Redis、JWT/refresh token、生产级 CSRF/限流。第 6 节说明与生产契约的偏差。
+
+## 1. 认证与"我"
+
+### 1.1 端点
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/auth/register` | `{display_name,email,password}` → 创建普通用户并登录（201）；`email` 小写去重；密码 ≥ 6 |
+| POST | `/api/auth/login` | `{email,password}` → 登录（200）；错误 401 `invalid_credentials` |
+| POST | `/api/auth/demo` | `{user_id}` → 以种子演示账号登录（仅 `is_seed=1` 的账号；否则 403 `demo_login_not_allowed`）；**本地演示后门** |
+| POST | `/api/auth/logout` | 清 Cookie/session（200） |
+| GET | `/api/demo/users` | 公开；种子演示账号列表，供登录页一键登录：`[{id,display_name,avatar_url,tagline}]`（不包含 email） |
+| GET | `/api/avatars/{user_id}` | 公开；返回 SVG 头像（彩色圆底 + 名字首字）；找不到 404 |
+| GET | `/api/me` | 已登录；见 1.2；未登录 401 |
+| PUT | `/api/me/relationship-expectation` | `{mode:"open"|"friend_only"|"romance_only"}`；返回 `{mode}` |
+| GET | `/api/me/matching-preference` | 返回 `{stated_similarity, updated_at}` |
+| PUT | `/api/me/matching-preference` | `{stated_similarity: 0..1}`（0=更想相近，0.5=中性，1=更想互补）；越界 422；返回同上 |
+| GET | `/api/me/blocks` | 返回 `[{user_id, display_name, avatar_url, blocked_at}]`（只读；v1 不提供解除屏蔽） |
+
+### 1.2 `GET /api/me` 响应
+
+```json
+{
+  "user": {"id": "lin", "display_name": "林夏", "avatar_url": "/api/avatars/lin", "is_admin": true},
+  "onboarding": {"completed": true, "answered_count": 10, "total": 11},
+  "profile_summary": {"public_tags": ["音乐", "旅行"], "public_line": "喜欢音乐和旅行，也愿意认真倾听。"},
+  "relationship_expectation": "open",
+  "matching_preference": {"stated_similarity": 0.5, "updated_at": null},
+  "logical_date": "2026-12-26"
+}
+```
+
+- 用户未完成问卷时 `profile_summary` 为 `{"public_tags": [], "public_line": ""}`；`onboarding.completed=false`。
+- **不返回**任何原始答案、维度数值、分数、置信度或 A7/L7。
+
+## 2. 首轮问卷 / 画像
+
+### 2.1 端点
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/questions` | 已登录；返回 11 题（算法种子 Q01–Q11）与我的作答状态；未完成/完成都返回同一结构 |
+| POST | `/api/questions/answers` | 已登录；提交答案并锁定；`{answers: {"Q01": 7, "Q03": 0.8, "Q06": ["interests.music"], "Q11": "..."}}`；未出现的题=跳过；仅允许提交一次，重复 409 `answers_locked` |
+
+`GET /api/questions` 响应：
+
+```json
+{
+  "round": 1, "total": 11, "completed": false, "answered_ids": [],
+  "questions": [
+    {"id": "Q01", "kind": "likert", "prompt": "…", "helper": "…",
+     "low_label": "一点也不重要", "high_label": "非常重要",
+     "options": [], "min_select": null, "max_select": null, "scorable": true},
+    {"id": "Q03", "kind": "slider", "prompt": "…", "low_label": "安全与稳定", "high_label": "自由与空间", "options": [], "min_select": null, "max_select": null, "scorable": true},
+    {"id": "Q06", "kind": "multi_select", "prompt": "…", "low_label": null, "high_label": null,
+     "options": [{"id": "interests.outdoors", "label": "户外"}], "min_select": 1, "max_select": 6, "scorable": true},
+    {"id": "Q07", "kind": "multi_select_selected_only", "options": [], "min_select": 1, "max_select": 3, "scorable": true},
+    {"id": "Q11", "kind": "open_text", "prompt": "…", "options": [], "min_select": null, "max_select": null, "scorable": false}
+  ]
+}
+```
+
+- `kind` 取值：`likert`（整数 1–7）、`slider`（数字 0–1）、`multi_select`、`multi_select_selected_only`（选项 id 数组）、`open_text`（字符串，未计分）。
+- `POST /api/questions/answers` 成功后：用算法 `build_initial_profile` 建立初始画像；`onboarding.completed=true`；返回 `{completed:true, answered_count, profile_summary, onboarding}`。开放题原文只存答案表、不进算法；不展示给他人。
+- 非法答案（类型/范围/未知题号/未知选项）→ 422 `validation_error`，不写入任何答案；**整批原子**。
+- 画像只读：**没有** `PUT /api/profile` / 修改维度端点。
+- 跳过的题留下未知维度；`answered_count` 为实际提交的题数（开放题也计入 `answered_count`，但不进画像）。
+
+## 3. 推荐
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/recommendations` | 已登录且已完成问卷；未完成 409 `onboarding_required`。返回 `{date, items:[...]}` |
+| GET | `/api/recommendations/{candidate_id}` | 已登录；返回详情；不可推荐/不存在 → 404 `recommendation_not_found` |
+
+- 列表项（**严格禁止** score/confidence/order_key/rank_key/A7/L7 或任何答案）：
+
+```json
+{"candidate_id":"gu","display_name":"顾青柠","avatar_url":"/api/avatars/gu",
+ "profile_summary":{"public_tags":["阅读","音乐"],"public_line":"喜欢阅读和音乐，享受慢一点的相处。"}}
+```
+
+- 详情：
+
+```json
+{"candidate_id":"gu","display_name":"顾青柠","avatar_url":"/api/avatars/gu",
+ "profile_summary":{...},
+ "reasons":[
+   {"type":"common","label":"可能的共同点","text":"你们都喜欢音乐，可以从这里聊起。"},
+   {"type":"complement","label":"可能的互补点","text":"TA 对烹饪更感兴趣一些，而你还不太了解，也许能带来一点新鲜感。"}
+ ]}
+```
+
+- 理由必须来自 `type`（common/complement）与模板文本；`label` 固定为 `可能的共同点` / `可能的互补点`；**禁止**暴露维度键、数值、原始答案、confidence。无理由时 `reasons: []`。
+- 候选集合由后端按以下规则计算（与已冻结契约一致）：
+  1. 排除自己、已是好友（`friend_links.status='accepted'`）、已有会话（任意可见状态）、我屏蔽的人、屏蔽我的人、我举报过的人；
+  2. 用算法 `score_pair`/gate 通过底线：屏蔽/举报、明确关系预期硬冲突（`friend_only` vs `romance_only`）、价值观红线、已有聊天/好友/隐藏 gate 等；
+  3. 用 `build_recommendation_plan` 排序/探索（`stated_similarity` 作为 π_u 先验；`stated_preference = 1 - 2*stated_similarity`），取 5–12 个（演示用户少时返回可推荐的全体）；
+  4. 未完成问卷或没有画像的候选不返回。
+- 已打开会话后，该人从后续推荐中消失（`existing_chats` gate）。推荐列表读取逻辑日期并存于响应 `date`。
+- 关系预期：`relationship_expectation` 为 `open/friend_only/romance_only`；`friend_only` 与 `romance_only` 互相硬冲突（双向）；`open` 永不硬冲突。
+
+## 4. 会话、消息、同意、话题
+
+### 4.1 端点
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/conversations` | `{target_user_id}` → `{conversation_id, created}`；若互为屏蔽 → 403 `blocked_relationship`；目标不存在 404；自己是 422；已有会话直接返回（created=false）。**不需要同意即可开聊** |
+| GET | `/api/conversations?scope=active` | `scope`：`active`（默认，仅本人 state=active）/`history`（本人 hidden + ended）/`all`；返回 `{items:[ConversationCard]}` |
+| GET | `/api/conversations/{id}` | 参与者可读；返回 `ConversationCard`（即使 hidden/ended，用于直接链接） |
+| GET | `/api/conversations/{id}/messages?after_seq=0&limit=200` | 参与者可读；返回 `{messages:[{id,seq,sender_id,body,created_at}], last_seq}`，按 seq 升序；`after_seq` 为已见最大 seq |
+| POST | `/api/conversations/{id}/messages` | `{body, client_message_id?}`；`body` 去首尾空白后 1–2000 字；本人 state=ended → 409 `invalid_state_transition`（请先恢复）；hidden 仍可发送；屏蔽不禁止发送；返回 `{message:{...}}`。服务端 `seq=max+1`，客户端轮询可见 |
+| PUT | `/api/conversations/{id}/match-consent` | 本人设为 granted；返回 `ConsentView` |
+| DELETE | `/api/conversations/{id}/match-consent` | 本人撤回；返回 `ConsentView`；已有 dynamics → 冻结（保留数值，`is_frozen=1`）；不删除已有派生 |
+| GET | `/api/conversations/{id}/topics` | 返回 `{topics:[{text}]}`，2–3 条安全话题模板；不读 LLM、不暴露隐私 |
+| POST | `/api/conversations/{id}/friend-request` | 发起/完成好友申请：若对方已有待处理申请 → 自动接受（双方确认）；否则新建 `pending`；已是好友则原样返回。返回 `{friend_state, friend_request_id, is_friend}` |
+| POST | `/api/conversations/{id}/friend-request/cancel` | 撤回本人发出的 pending；返回同上（无 pending 则幂等） |
+| POST | `/api/friend-requests/{id}/accept` | 仅被请求方可接受；成功 → friends；否则 403/404 |
+| POST | `/api/friend-requests/{id}/decline` | 仅被请求方；pending → declined |
+| POST | `/api/conversations/{id}/hide` | 本人 state → hidden；好友会话 → 409 `invalid_state_transition`；不改变对方/同意/动态/消息 |
+| POST | `/api/conversations/{id}/restore` | 本人 state → active；幂等；好友会话幂等 200（不会置 hidden/ended） |
+| POST | `/api/conversations/{id}/end` | 本人 state → ended；好友会话 → 409；不改变对方/同意/动态/消息 |
+| GET | `/api/contacts` | 好友列表 `[{user_id, display_name, avatar_url, profile_summary, conversation_id}]` |
+| POST | `/api/blocks` | `{target_user_id}` → 立即加入彼此推荐池排除；不通知；不改会话/同意/动态；不禁止发送；v1 不提供解除；返回 `{blocked:true}` |
+| POST | `/api/reports` | `{target_user_id, conversation_id?, reason_code:"harassment"|"spam"|"fake"|"safety"|"other", reason_text?}`；返回 `{reported:true}`；不影响聊天；我举报过的人不再出现在我的推荐 |
+
+### 4.2 `ConversationCard`
+
+```json
+{
+  "conversation_id": "c_lin_zhou",
+  "peer": {"id":"zhou","display_name":"周屿","avatar_url":"/api/avatars/zhou"},
+  "state": "active",
+  "pinned": false,
+  "is_friend": false,
+  "friend_state": "none",
+  "friend_request_id": null,
+  "consent": {"conversation_id":"c_lin_zhou","my_status":"granted","peer_status":"granted","effective":true,"effective_since":"2026-12-18T10:00:00","frozen":false},
+  "dynamics": {"presence":0.72,"opacity":0.65,"state":"default","computed_for_date":"2026-12-26"},
+  "last_message": {"id":"m_101","seq":12,"body":"…","created_at":"2026-12-25T20:00:00","sender_id":"lin"}
+}
+```
+
+- `state` 是**当前用户**的 participant state（`active|hidden|ended`）。
+- `consent.my_status`/`peer_status`：`granted|revoked|none`（从未同意即 `none`）；`effective = 双方 granted`；`effective_since = GREATEST(双方当前 granted_at)`（仅在 effective 时非 null）。`frozen` 只由撤回触发的 dynamics 冻结，block 永不置 frozen。
+- `friend_state`：`none|pending_out|pending_in|friends`；`friend_request_id` 仅在 pending_out/pending_in 时非 null；`is_friend` 等价 `friend_state==friends`；`pinned=is_friend`。
+- `dynamics`：
+  - 默认（无 dynamics 行）：`presence=0.50, opacity=1.00, state="default", computed_for_date=null`；
+  - 有行且未冻结：`state="active"`（对齐 API `DynamicsState` 枚举 `default|active|frozen|friend`），数值来自最近结算；若最新消息晚于已结算日，展示层可按算法 recency 做即时抬升（不写回存储，重新互动可恢复；下一次结算才正式落库）；
+  - 冻结（撤回）：保留最后数值，`state="frozen"`；
+  - 好友：`presence=1.0, opacity=1.0, state="friend"`（即使有 dynamics 行；不写回表）；好友置顶、不淡化；
+  - `opacity` 是卡片透明度（越低越淡，有地板 0.20），**只用于会话列表卡片**；聊天气泡永不应用。
+- 排序（`scope=active`）：好友置顶 → `dynamics.presence` 降序（好友按 1.0，默认 0.50）→ 最新消息时间降序（无消息最后）→ `conversation_id` 升序。`scope=history` 按最新消息时间降序、再 id；`scope=all` 同 active 排序但包含全部 state。前端不得自行改变排序。
+- `friend_state` 变更后，card 中 pinned/dynamics 覆盖即时生效（不需要等结算）。
+- **禁止字段**：score、match_score、total_score、confidence、order_key、rank_key、a7、l7、维度键/原始答案。`presentation` 可由前端根据 presence/opacity 显示；不得暴露公式。
+
+### 4.3 同意 / 撤回精确规则（红线的服务端实现）
+
+- 双方 `granted` 才 `effective`；`effective_since = max(双方 granted_at)`。只有 `created_at >= effective_since` 的消息才可进入结算/抽取；同意前的消息保存但**不补算**。
+- 撤回：`status=revoked`；立即停止该会话的抽取/画像/动态更新；已生成的派生（日特征/观测/dynamics/画像）**保留、不删除、不回溯**；dynamics 冻结在最后数值；普通聊天照常可发送；重新同意后 `effective_since` 推进到新的双方 granted 最大值，撤回期间消息不补算；重新同意后下一次结算才解冻/更新 dynamics。
+- 单方同意、从未双方同意不进入匹配/抽取/结算；block **不改变** consent/friendship/visibility/dynamics，也**不影响结算 outcome**（与已冻结的 `docs/prototype/api/contract-notes.md` 9.2/10.3 一致）；block 仅作为推荐池排除与底线 gate 输入。block 不得置 `consent.frozen`。
+- 从未 effective 的撤回没有可冻结 dynamics → `consent.frozen=false`，card 仍为 default。
+- 聊天列表的卡片淡化为**动态展示值**，不改变消息气泡；隐藏/结束只影响本人列表可见性，不自动删除会话或消息；只有本人能从历史（`scope=history`）恢复到 active（好友会话不可隐藏/结束）。
+- 好友确认（`friend_links.status='accepted'`）：双方退出彼此推荐池；会话卡片置顶且 presence/opacity 以 1.0 展示、不淡化；**不改变匹配同意**：好友 + 双方 effective 仍参与每日抽取/结算（`processed`/`skipped_no_messages`）；好友会话 `hide/end` 返回 409 `invalid_state_transition`，`restore` 幂等 200。
+
+## 5. 管理端（v1 演示）
+
+所有 `/api/admin/*` 需 `is_admin=1`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/admin/state` | 管理态：`{logical_date, users, conversations:[{id, users, states, consent, dynamics, friend_state}], jobs:[...], seeded_at}`；仅供管理页 |
+| POST | `/api/admin/time-travel` | `{date:"YYYY-MM-DD"}`；设置 `logical_date`；返回 `{logical_date}` |
+| POST | `/api/admin/settlement` | `{day?}`（默认 `logical_date`）；触发一次结算；返回 `{job:{id, day, status:"succeeded", outcomes:[...], counts:{...}}}`；同一逻辑日期可重复运行（读取当前派生/消息后重算窗口；已有成功日特征不覆盖） |
+| GET | `/api/admin/jobs` | 最近 50 条 job，按时间倒序 |
+| POST | `/api/admin/reset` | 清空并重新 seed 演示数据（含初始结算）；仅本地演示；返回 `{ok:true}`；登录会话全部失效（前端回到登录页） |
+| GET | `/api/admin/export` | 可选；返回当前核心表 JSON 供验收检查（无密钥） |
+
+- 结算 outcome 必须使用 canonical API 枚举：`processed | skipped_no_messages | skipped_not_effective | frozen | failed`。每条 outcome 字段与算法 `to_api_result` 对齐：`{conversation_id, consent_effective, outcome, message_count, observations_written, dynamics_updated, dynamics_frozen, note}`（可由后端补充中文 `label`，但内部/持久化 code 用 canonical；不要 `skipped_no_consent`/`skipped_revoked`/`skipped_friend` 直接落库）。
+- 结算规则（v1）：
+  - 仅处理 `effective` 会话（好友同样处理）；窗口 `T-7 .. T-1`；只算 `created_at >= effective_since` 的参与者消息；沉默日 A7=0；L7 只在有成功抽取的日期平均；
+  - 已有成功日特征（`extraction_ok=1`）不覆盖（幂等）；`partial/failed` 可在后续结算重试；成功抽取的观测只追加，不清理；沉默日可不落 feature 行；
+  - `skipped_not_effective`：双方未 effective 且无 dynamics 行；`frozen`：未 effective（撤回）且已有 dynamics 行（保持数值，不更新）；`skipped_no_messages`：effective 但窗口内无可处理消息/无可用观测（可以重算/保留 dynamics，`dynamics_updated` 可为 true）；`processed`：有合格消息被处理；`failed`：单会话异常（v1 不模拟）；
+  - 具体数值计算与 `algo_ref` 对齐（见 `docs/prototype/algorithm/algorithm-spec.md` 与 `v1/engine/`）。
+- 页面需展示"未同意不抽取、撤回后停止更新但已有派生保留"的可视化日志；`/api/admin/state` 中的 dynamics 值只给管理员看，不通过普通 DTO 暴露。
+- `POST /api/admin/reset` 会重新 seed 全部演示数据并重跑初始结算；默认 seed 用户数 10（见第 7 节）。
+
+## 6. 与生产契约的已知偏差（v1 本地验收版）
+
+1. 认证用 **HttpOnly Session Cookie**，不是生产 OpenAPI 的 Bearer JWT/refresh token；注册/登录路径也不完全对应 `docs/prototype/api/openapi.yaml`。
+2. API 路径统一加 `/api` 前缀，字段名与响应形状为 v1 精简版（但公开 DTO 的禁出字段规则相同：**无分数/无答案/无 confidence**）。
+3. 实时聊天使用 **1.2s 轮询**（`GET /messages?after_seq=`），不是 WebSocket；本地单进程够用，生产阶段替换。
+4. 持久化用 **SQLite**，不是 PostgreSQL；`schema.sql` 是生产蓝图，不作为 v1 运行时依赖。
+5. 每日结算 v1 使用 `algo_ref` 的算法函数/引擎，本地确定性抽取（可切换真实 OpenAI-compatible provider 为可选）；不是生产任务调度（APScheduler/advisory lock）。
+6. 题目种子使用算法 Q01–Q11（含 Likert 1–7 / slider 0–1 / 多选 / 开放题）；原型 UX mock 的 11 题是示意，不复用。
+7. 所有种子账号 `is_admin=1` 以便本地验收；注册新用户 `is_admin=0`。演示后门 `/api/auth/demo` 生产中必须移除/限制。
+8. 不做删除账号、原始消息保留期/清理、解除屏蔽、审核后台、通知系统、推荐曝光冷却的完整实现（v1 简化）。
+
+## 7. 种子与验收剧本（供 seed / QA / 前端共用）
+
+### 7.1 种子账号（10 个，全部已完成问卷；全部 is_admin=1；密码统一 `pilove-demo-2026`）
+
+| user_id | 名字 | 角色 / 说明 |
+| --- | --- | --- |
+| `lin` | 林夏 | 主演示账号；有高活跃会话、低活跃会话、单方同意会话、好友置顶会话、可推荐候选 |
+| `zhou` | 周屿 | 与林夏高活跃会话，双方 effective |
+| `su` | 苏小满 | 与林夏低活跃/衰减会话，双方 effective |
+| `lu` | 陆澈 | 与林夏单方同意（不生效）的会话 |
+| `xu` | 许青禾 | 与林夏是好友（已接受），双方 effective，卡片置顶 |
+| `gu` | 顾青柠 | 林夏的推荐候选 |
+| `bai` | 白露 | 林夏的推荐候选 |
+| `wen` | 温以宁 | 林夏的推荐候选 |
+| `jiang` | 江晚 | 林夏的推荐候选 |
+| `chen` | 陈予安 | 林夏的推荐候选 |
+
+- 所有种子用户有头像颜色与首字、有一句公开摘要（由算法公共标签/模板生成）；种子答案用算法 fixtures 与合成答案组合，保证可推荐/有共同点/互补点理由。
+- 演示时间：seed 将 `logical_date` 设为**实际当天**（YYYY-MM-DD）；种子消息/同意时间相对它生成：
+  - `lin↔zhou`：双方 granted 于 day-8 10:00；消息每天 2–4 条，day-6..day-1（尽量多）；初始结算后 presence 高。
+  - `lin↔su`：双方 granted 于 day-8 10:00；仅在 day-5 有 2 条消息；初始结算后 presence 低（展示淡化；不能消失）。
+  - `lin↔lu`：lin granted 于 day-4 09:00；lu 未同意（none）；无 dynamics（default 0.5/1.0）；有少量消息（不进入结算）。
+  - `lin↔xu`：好友（`friend_links.status=accepted`）；双方 granted 于 day-8 10:00；消息 day-3..day-1（少量）；初始结算后好友置顶、presence 展示 1.0。
+  - 其他用户之间可无会话。
+  - 初始 seed 后自动运行一次 `logical_date` 的结算（使用本地确定性抽取），使林夏登录后聊天列表已出现动态差异；`job_runs` 有记录。
+- 建议登录页展示 10 个演示账号（或至少林夏、周屿、苏小满、陆澈、许青禾）；前端顶部显示逻辑日期；管理员页可一键切换逻辑日期 +1 天、运行结算、重置数据。
+
+### 7.2 主验收剧本（人工/自动）
+
+1. 打开 `http://127.0.0.1:8000/` → 演示账号一键登录 **林夏**；进入推荐列表，看到 5 位候选（顾青柠、白露、温以宁、江晚、陈予安）；**页面无任何分数、百分比、原始答案**。
+2. 打开 **顾青柠** 详情 → 显示「可能的共同点 / 可能的互补点」理由（无数字）；点击「开始聊天」→ 进入会话（林夏↔顾青柠），不要求先同意。
+3. 进入聊天页：林夏与顾青柠的同意状态均未开启；林夏打开同意 → `effective` 仍 false（单方），对方状态未同意；发消息、对方（在另一个浏览器/无痕窗口以顾青柠登录）打开同意 → effective true；双方可聊天（1.2s 轮询看到对方消息）。
+4. 顾青柠（或管理端）撤回同意 → 双方聊天照常；会话卡片如果已有 dynamics 则冻结并保留；再次同意后只有新消息进入后续结算。
+5. 林夏的会话列表：周屿高 presence 排在前面；苏小满低 presence 更淡但仍在；许青禾好友置顶、不淡化；陆澈（单方同意）默认 0.5/1.0、未进入匹配；所有卡片排序与透明度符合规则；**聊天气泡不淡化**。
+6. 好友：与任意推荐对象「开始聊天」后发起好友申请；对方登录后接受；联系人出现；会话置顶不淡化；该好友从推荐中移除；隐藏/结束该好友会话应被拒绝（409），恢复幂等。
+7. 林夏→任意会话：隐藏 → 主列表消失 → 历史页出现 → 恢复 → 主列表恢复；结束同理（历史页可恢复）。非好友会话。
+8. 屏蔽某候选：其从推荐列表消失；双方会话仍可打开、历史保留（仍可发消息）；管理/设置页「已屏蔽」只读。
+9. 关系预期：林夏设为 `friend_only`，对方（如某候选）设为 `romance_only`；双方互不推荐（底线冲突），聊天仍可开/正常。
+10. 管理员页：显示逻辑日期；运行结算（重复点击幂等）、`+1 天`、再次结算展示 low-presence 卡片更淡；`重置演示数据` 恢复初始；日志包含四种 outcome 证据（processed / skipped_no_messages / skipped_not_effective / frozen）以及"未同意不抽取"记录。
+11. 新用户注册 → 问卷（11 题，可跳过）→ 画像摘要只读 → 推荐 → 开聊；不出现修改画像入口。
+12. 全局检查：页面/接口不出现 `score`/`confidence`/分数/百分比/原始答案；搜索响应中不出现 `a7`/`l7`/`order_key` 等内部字段。
+
+### 7.3 验收自动化
+
+- `python v1/run.py` 可启动；`scripts/verify_v1.py` 启动独立临时端口/临时 DB（或测试内使用 Starlette TestClient）运行 API 流程检查、红线断言、静态前端检查，写入 `docs/v1/verification-report.md`。
+- 后端/算法/前端团队各自的自测命令写在自己的 README / 任务完成消息里；QA 独立验收不得只依赖自测。
+- 红线（必须自动化断言）：无分数/无答案（公开 API 与前端静态文案）、单方同意不生效、撤回不删派生只冻结、重新同意只处理新消息、淡化只在卡片（消息端点/前端不暴露 opacity 对气泡）、底线冲突不可被互补抵消、好友置顶/不淡化/不可 hide-end。
+
+## 8. 文件与写入边界
+
+| 范围 | Owner | 内容 |
+| --- | --- | --- |
+| `v1/backend/**` | 后端 owner | Starlette app、DB、auth、路由、seed、调用 `v1/engine`、静态托管 |
+| `v1/engine/**` | 算法 owner | 画像构建/序列化、推荐/理由、结算 runtime（封装 algo_ref）、本地抽取 + 可选 LLM provider、话题；`v1/engine/tests/**` |
+| `v1/web/**` | 前端 owner | HTML/CSS/JS SPA；允许复制/裁剪 `prototype/web/css/app.css` 的视觉样式；不使用外网资源 |
+| `v1/tests/**`、`scripts/verify_v1.py`、`docs/v1/QA-REPORT.md` | QA owner | 独立验收脚本与报告；不改实现 |
+| `v1/run.py`、`v1/README.md`、`docs/v1/CONTRACT.md`、`docs/v1/README.md`、最终 `docs/v1/verification-report.md` | Lead | 启动入口、契约、总说明、最终报告；集成修补 |
+| `v1/data/**` | runtime | SQLite 文件；加入 `.gitignore` |
+
+- 不许 git commit（用户未要求）；所有内容留在工作区。
+- 不改 `prototype/`、`docs/prototype/`（历史原型/文档）；v1 自包含，可参考。
+- 跨范围需要对方改动时先发消息；接口变更必须更新本文件（Lead 负责）或至少通知全体。
+
+## 9. 引擎桥接接口（`v1/engine/` 对后端的公开函数）
+
+> 后端只依赖这一节；`v1/engine/` 内部可自由使用 `prototype/algo_ref`。实现完成后由 Lead 最终确认签名；如有小调整由双方同步并在本节记录。
+
+```python
+# v1/engine/profiles.py
+def build_and_serialize_profile(user_id: str, answers: dict, *, day: date) -> dict:
+    """返回可 JSON 序列化的 ProfileState 结构（entries 等），用于存库。"""
+
+def deserialize_profile(user_id: str, data: dict) -> ProfileState: ...
+
+def serialize_profile(profile: ProfileState) -> dict: ...
+
+def profile_public_summary(profile_data: dict) -> dict:
+    """返回 {'public_tags': [...], 'public_line': '...'}；只暴露 interests/style 等可解释公开标签。"""
+
+# v1/engine/recommend.py
+def rank_candidates(
+    viewer_id: str,
+    *,
+    profiles: Mapping[str, dict],      # user_id -> serialized ProfileState
+    gate: dict,                        # {'friends':[[a,b]], 'blocks':[[a,b]], 'reports':[[a,b]], 'existing_chats':[[a,b]], 'hidden':[[a,b]], 'expectations':{uid:mode}}
+    stated_similarity: float,
+    today: date,
+    opened_candidates: Sequence[str] = (),
+    limit: int | None = None,
+) -> dict:
+    """返回 {'ranked':[{'candidate_id':..., 'reasons':[{'type','label','text'}]}], 'excluded':[...]}；
+    ranked 只含通过底线且可推荐的候选；分数/置信度绝不返回给 API 层。"""
+
+def recommend_detail(viewer_id: str, candidate_id: str, *, profiles, gate, stated_similarity, today) -> dict | None: ...
+
+# v1/engine/settlement.py
+def run_day(
+    day: date,
+    *,
+    profiles: Mapping[str, dict],      # serialized initial/current ProfileState
+    conversations: Sequence[dict],     # 见下
+    features: Sequence[dict],          # 已持久化的日特征（可空）
+    dynamics: Sequence[dict],          # 已持久化的 dynamics（可空）
+    now: datetime | None = None,
+) -> dict:
+    """用 algo_ref SettlementEngine 执行一天结算并返回可持久化结果：
+    {
+      'profiles': {user_id: serialized_profile},
+      'features': [serialized_feature, ...],
+      'dynamics': [serialized_dynamics, ...],
+      'settlements': [api outcome dict, ...],
+      'counts': {...},
+    }
+    conversations item:
+      {'id','user_ids':[a,b],'created_at':iso,'is_friend':bool,
+       'consents':{'uid': {'status':'granted|revoked|none','granted_at':iso|None,'revoked_at':iso|None}},
+       'messages':[{'id','sender_id','created_at':iso,'body':str,'is_question':bool?}],
+       'extractions':{'YYYY-MM-DD': raw_extraction_json}}
+    """
+
+def card_dynamics(dynamics_row: dict | None, *, is_friend: bool, today: date, latest_message_at: datetime | None = None) -> dict:
+    """返回卡片 DTO {'presence','opacity','state','computed_for_date'}；state 取 default(无行)/active(有行未冻结)/frozen/friend；
+    好友置顶不淡化；默认 0.5/1.0/default；没有 dynamics 行、未同意、未结算均不得淡化。"""
+
+# v1/engine/topics.py
+def suggest_topics(profile_a_data: dict, profile_b_data: dict, recent_messages: Sequence[str]) -> list[str]: ...
+
+# v1/engine/extraction.py
+def extract_for_day(conversation_id: str, day: date, messages: Sequence[dict], user_ids: Sequence[str]) -> dict:
+    """返回符合 algo extraction schema 的 raw JSON；顶层字段为 schema_version/observations/conversation_state/topics，
+    不含顶层 input_message_ids；但 observations 的 evidence_message_ids 只能引用传入的当天消息 id。
+    优先真实 LLM（仅当环境变量提供），否则本地确定性抽取。必须可离线运行。"""
+
+# v1/engine/__init__.py 另导出
+def question_seed() -> list[dict]:
+    """返回 11 道首轮题（id/kind/prompt/helper/low_label/high_label/options/min_select/max_select/scorable）。"""
+```
+
+- `run_day` 允许：后端为窗口内有消息的日期预先调用 `extract_for_day` 并放入 `conversation['extractions']`；对缺失日期，`run_day` 内部可调用本地抽取补齐。序列化 profile 可携带 `settled_days` 等幂等标记，保证同日重放不二次更新画像；`features` 已成功的不覆盖。
+- 题目种子统一由 `v1.engine.question_seed()` 提供；后端 `/api/questions` 不得自行硬编码题目。
+
+- 若 `run_day` 实现中实际采用本地确定性抽取，与真实 LLM 的切换由环境变量控制（见 v1/README）；不得在无密钥时启动失败。
+- 后端在 `POST /api/questions/answers` 后调用 `build_and_serialize_profile`；seed 时也用它；推荐调用 `rank_candidates` / `recommend_detail`；结算调用 `run_day`；会话卡片 dynamics 调用 `card_dynamics`。
+- 所有引擎公开返回值必须是 JSON 可序列化且**不含**面向用户的分数/答案；API 层仍须做禁出字段扫描。
+
+## 10. 环境变量（v1）
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `PI_LOVE_PORT` | `8000` | 服务端口 |
+| `PI_LOVE_DB_PATH` | `v1/data/v1.sqlite3` | SQLite 路径 |
+| `PI_LOVE_LLM_BASE_URL` / `PI_LOVE_LLM_API_KEY` / `PI_LOVE_LLM_MODEL` | 空 | 可选：OpenAI-compatible 抽取；不配置则本地确定性抽取 |
+| `PI_LOVE_ENABLE_DEMO_LOGIN` | `1` | 本地演示后门；设为 0 时关闭 `/api/auth/demo`（种子账号仍可用密码登录） |
+| `PI_LOVE_SEED_ON_START` | `1` | 首次启动自动建表并 seed（已有 DB 不重复 seed） |
+
+---
+
+**变更控制**：本文件冻结后，任何端点/字段变化由 owner 通知 Lead；Lead 更新本文件、受影响方与 QA 脚本。Done 标准：`v1/README.md` 的启动与剧本可复现；`scripts/verify_v1.py` 全绿；`docs/v1/verification-report.md` 记录结果与限制；无未解决阻断/重要缺陷。

@@ -1,0 +1,106 @@
+# pi-love
+
+以「我爱你」为主题的连接产品：不以社会身份或金钱实力给人分类，而以**价值观与精神契合**为基础，同时允许**兴趣、节奏、表达方式上的互补**，让志同道合但距离很远的人可以一对一私聊，慢慢成为朋友或恋人。
+
+> 当前阶段：**v1 本地可验收版（48 小时 × 2 人 + AI）**。已从静态原型推进到可运行的全栈本地版：Starlette + SQLite + API 驱动的 SPA，覆盖登录、问卷、推荐、私聊、双方同意/撤回、每日结算/时间旅行、会话卡片淡化、好友、隐藏/结束/恢复、屏蔽/举报、管理员日志。尚未做生产部署、PostgreSQL、真实第三方 LLM 必选接入与安全加固。
+
+## 🚀 明天验收：一键启动 v1
+
+```powershell
+cd D:\AgentProject\Hackson\pi-love
+python v1/run.py
+# 打开 http://127.0.0.1:8000/  → 点「林夏」演示账号一键登录
+```
+
+- v1 使用说明与 5 分钟验收路径：[v1/README.md](<v1/README.md>)
+- 接口契约：[docs/v1/CONTRACT.md](<docs/v1/CONTRACT.md>)
+- 独立 QA 报告：[docs/v1/QA-REPORT.md](<docs/v1/QA-REPORT.md>)
+- Lead 最终验收报告：[docs/v1/verification-report.md](<docs/v1/verification-report.md>)
+
+> v1 不依赖 Docker / PostgreSQL / pip 安装（使用本机已有的 Starlette、uvicorn、Pydantic、httpx）；首次启动自动建 SQLite、seed 10 个演示账号并跑一次初始结算。不调用真实 LLM，默认本地确定性抽取；配 `PI_LOVE_LLM_*` 才启用 OpenAI-compatible provider。
+
+## 先读什么
+
+- [软件设想（第二版）](<软件设想-整理-v2.md>)：产品依据，含已确认事项。
+- [开发计划书（48 小时 × 2 人版）](<docs/开发计划书-v1.md>)：范围、技术栈、数据模型、算法实现方向、48h 排期与待确认项。
+- [v1 接口契约](<docs/v1/CONTRACT.md>)：v1 端点、seed 剧本、红线与生产偏差。
+- [v1 总览（运行/验收）](<v1/README.md>)：可运行版的启动、演示与自动化命令。
+- [原型自动化目标](<docs/prototype/AUTOMATION.md>)：第一阶段原型目标与红线（历史阶段可参考）。
+- [原型总入口](<docs/prototype/README.md>)：UX、数据 / API、算法参考实现与验证报告的聚合页。
+
+## 原型入口
+
+- 可点击原型：[prototype/web/index.html](<prototype/web/index.html>)（本地 mock，无需后端 / 网络；打开说明见 [prototype/web/README.md](<prototype/web/README.md>)）
+- 算法规格与参考实现：[docs/prototype/algorithm/algorithm-spec.md](<docs/prototype/algorithm/algorithm-spec.md>)、[prototype/algo_ref/](<prototype/algo_ref/>)
+- 数据模型与 API 契约：[docs/prototype/data/](<docs/prototype/data/>)、[docs/prototype/api/](<docs/prototype/api/>)
+- 验证报告：[docs/prototype/verification-report.md](<docs/prototype/verification-report.md>)
+
+## 已确认的关键口径
+
+- **48 小时、2 人、有 AI 辅助开发**；原型按 48h Demo-P0 收敛。
+- 允许把**双方有效同意的聊天**内容交给第三方 LLM / embedding API 处理。
+- **撤回匹配同意只停止更新**：不新增 / 不更新该对话的派生特征，已有派生保留、不删除、不回溯重算；该对话的动态匹配冻结；普通聊天照常。
+- 淡化只作用于**会话列表卡片**的排序和透明度，聊天内消息气泡不变。
+- 不显示匹配分数或问题答案；底线（价值观冲突、屏蔽 / 举报、明确关系预期冲突）不可被互补抵消。
+- 核心红线见 [docs/prototype/AUTOMATION.md](<docs/prototype/AUTOMATION.md>) 第 3 节。
+
+## 目录
+
+```text
+pi-love/
+  v1/                        # ★ v1 本地可验收版
+    run.py                   # 启动入口：python v1/run.py
+    backend/                 # Starlette + SQLite + API + seed
+    engine/                  # 算法桥：画像/推荐/结算/本地抽取（封装 algo_ref）
+    web/                     # API 驱动的静态 SPA
+    tests/                   # 独立端到端 API 验收
+    README.md                # v1 运行/验收说明
+  docs/
+    v1/                      # v1 契约 / QA 报告 / 验收报告
+    开发计划书-v1.md
+    prototype/               # 第一阶段原型文档与独立审查
+  prototype/
+    web/                     # 第一阶段可点击原型（静态 mock）
+    algo_ref/                # 算法参考实现与测试（非生产代码）
+  scripts/                   # 自动化验证脚本（verify_v1.py / verify_prototype.py）
+```
+
+## v1 自动化验收
+
+```powershell
+# 独立 QA（真实服务 + 临时 DB/端口；含 API e2e、红线、启动 smoke）
+python scripts/verify_v1.py
+
+# 前端 Node 自测
+node v1/web/qa/selftest.js
+
+# 后端自测 / 算法桥自测
+python -m unittest discover -s v1/backend/tests -t .
+python -m unittest discover -s v1/engine/tests -t .
+```
+
+## 原型（第一阶段，历史保留）本地运行
+
+```powershell
+# 1) 可点击原型（纯静态；无需构建 / 无外网依赖）
+python -m http.server 5173 --directory prototype/web
+# 浏览器打开 http://127.0.0.1:5173/
+
+# 2) 原型 Node QA 自测
+cd prototype/web
+node qa/selftest.js
+
+# 3) 算法参考实现测试（Python 3.12 标准库；无需 pip install / 网络）
+cd ../..
+python prototype/algo_ref/run_tests.py
+
+# 4) 自动化验收检查（会写入 docs/prototype/verification-report.md）
+python scripts/verify_prototype.py
+```
+
+演示账号、种子场景、约 6–8 分钟的演示点击路径见 [prototype/web/README.md](<prototype/web/README.md>) 第 2–3 节。
+
+## 协作
+
+- 提交规范、分支与 PR 流程见 [AGENTS.md](<AGENTS.md>)。
+- 本仓库中的原型代码用于验证产品流程与算法口径，不等同于最终生产实现。

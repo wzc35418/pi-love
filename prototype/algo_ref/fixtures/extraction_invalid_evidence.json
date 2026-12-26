@@ -1,0 +1,20 @@
+{
+  "schema_version": "extraction.v1",
+  "note": "固定样例：非法输出——引用了不存在的消息 ID（msg_not_in_input），必须触发重试 / 丢弃，不得写入派生",
+  "observations": [
+    {
+      "subject_user_id": "lin",
+      "dimension_key": "values.family",
+      "value": 0.9,
+      "confidence": 0.82,
+      "evidence_message_ids": ["msg_not_in_input"],
+      "kind": "stated_value"
+    }
+  ],
+  "conversation_state": {
+    "engagement": 0.78,
+    "emotional_tone": 0.35,
+    "conflict_risk": 0.04
+  },
+  "topics": ["最近在读的书"]
+}

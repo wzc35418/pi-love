@@ -1,0 +1,36 @@
+{
+  "schema_version": "extraction.v1",
+  "observations": [
+    {
+      "subject_user_id": "lin",
+      "dimension_key": "values.family",
+      "value": 0.9,
+      "confidence": 0.82,
+      "evidence_message_ids": ["msg_0105_1", "msg_0105_2"],
+      "kind": "stated_value"
+    },
+    {
+      "subject_user_id": "zhou",
+      "dimension_key": "state.engagement",
+      "value": 0.74,
+      "confidence": 0.71,
+      "evidence_message_ids": ["msg_0105_3"],
+      "kind": "state_signal"
+    },
+    {
+      "subject_user_id": "lin",
+      "dimension_key": "interests.reading",
+      "value": 1.0,
+      "confidence": 0.66,
+      "evidence_message_ids": ["msg_0105_2"],
+      "kind": "interest_signal"
+    }
+  ],
+  "conversation_state": {
+    "engagement": 0.78,
+    "emotional_tone": 0.35,
+    "conflict_risk": 0.04,
+    "evidence_message_ids": ["msg_0105_1", "msg_0105_2", "msg_0105_3"]
+  },
+  "topics": ["最近在读的书", "周末的城市散步路线"]
+}

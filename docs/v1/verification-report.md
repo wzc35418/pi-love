@@ -1,0 +1,149 @@
+# pi-love v1 · Lead 最终验收报告
+
+- 日期：2026-12-26
+- 验收对象：**pi-love v1 本地可验收版**（`v1/`）：Starlette + SQLite + API 驱动 SPA
+- 环境：Windows / Python 3.12.10 / Node v24.19.0 / Starlette 1.10.0 / uvicorn 0.54.0 / httpx 0.28.1；无 psql、Docker、Edge headless（沙箱限制）
+- 依据：`docs/v1/CONTRACT.md`（v1 冻结契约）、`docs/v1/QA-REPORT.md`（独立 QA）、`v1/README.md`（验收路径）
+- 一句话结论：**通过（v1 本地验收）——明天可以直接启动验收。**
+
+---
+
+## 1. 最终结论
+
+**v1 已从静态原型推进为一个可运行的全栈本地版：一键启动、真实 SQLite 持久化、真实 API、独立 QA 门禁全绿、无阻断/重要遗留缺陷。** 核心红线 7/7 通过独立验证；可点击原型与全链路 API 行为一致。
+
+| 验收层 | 结果 |
+| --- | --- |
+| **独立 QA 门禁** `python scripts/verify_v1.py` | **PASS（exit 0）** |
+| 独立端到端 + 前端静态 unittest | **26 tests PASS**（0 failures / 0 errors / 0 skipped；`test_e2e_api` 6 + `test_e2e_redlines` 15 + `test_frontend_static` 5） |
+| 真实 `python v1/run.py` 启动 smoke（临时 DB/端口） | **12/12 live checks PASS** |
+| Owner 自测（信息性） | engine **32 tests OK** / backend **25 tests OK** / web selftest **252 passed, 0 failed** |
+| 独立 QA 结论 | **通过（独立验收）**；阻断 0、重要 0、提示 0 未关闭 |
+| 缺陷关闭 | 1 阻断 + 1 重要 + 1 提示，**全部修复并独立复测关闭**（见 §4） |
+
+> QA 报告：`docs/v1/QA-REPORT.md`；Lead 最终门禁输出：`.tmp/v1-lead-final-verify.txt`、`.tmp/v1-qa-summary.json`（`.tmp/` 为 gitignored 运行产物）。
+
+---
+
+## 2. 明天怎么验收（最短路径）
+
+```powershell
+cd D:\AgentProject\Hackson\pi-love
+python v1/run.py
+# 打开 http://127.0.0.1:8000/  → 点「林夏」一键登录
+```
+
+- **10 个演示账号**、无需密码即可一键登录；默认演示密码 `pilove-demo-2026`（普通登录表单用）。
+- 首次启动自动建 SQLite（`v1/data/v1.sqlite3`，可用 `PI_LOVE_DB_PATH` 覆盖）、seed 10 个账号 + 4 个会话 + 初始结算；已有 DB 不重复 seed。
+- 详细 11 步验收路径见 `v1/README.md` §明天验收；管理页在顶部「管理」。
+- 重置演示数据：管理页「重置演示数据」或 `POST /api/admin/reset`（会重建 DB 并让旧会话失效）。
+
+### 建议的人工 390px 走查（自动化无法替代的部分）
+
+按 `v1/README.md` 的 11 步，在浏览器 390px 宽度下至少完成：
+
+- [ ] 林夏登录 → 推荐页看到 5 位候选，页面/详情**没有任何分数、百分比、原始答案**。
+- [ ] 打开一位候选详情 → 显示「可能的共同点 / 可能的互补点」理由 → 开始聊天（无需先同意）。
+- [ ] 两个浏览器/无痕窗口分别以林夏和对方账号登录：单方同意不生效 → 双方同意生效 → 互发消息（约 1.2s 轮询）。
+- [ ] 撤回同意：普通聊天继续；已有动态冻结且保留；再次同意后只有新消息进入后续结算。
+- [ ] 会话列表：好友置顶、不淡化；高活跃在上、低活跃变淡但不消失；**聊天页消息气泡始终不淡化**。
+- [ ] 好友申请/接受、隐藏/结束/恢复、屏蔽/举报、关系预期设置。
+- [ ] 管理页：运行结算、时间旅行 +1 天再结算（低活跃卡片更淡）、重置；outcome chips 正常显示。
+- [ ] 注册新用户 → 11 题问卷（可跳过）→ 只读画像 → 推荐 → 开聊；没有修改画像入口。
+
+> 截至本报告生成，**真实浏览器的视觉/触屏/实际 CSS 渲染没有经过人工目视验收**（沙箱里 Edge headless 无法启动：`mojo/platform_channel` 拒绝访问）。已用真实 HTTP + Node/jsdom DOM 驱动（登录→推荐→详情→开聊→发消息→同意→会话列表→管理页）与前端 252 项 Node 自测覆盖逻辑；**仍建议按上面清单人工过一遍**。
+
+---
+
+## 3. 通过的关键证据
+
+### 3.1 主要红线（独立 QA + owner 测试）
+
+| # | 红线 | 结果 | 证据摘要 |
+| --- | --- | --- | --- |
+| 1 | 无分数 / 无答案 | ✅ | 16 个公开/管理响应 key+raw 扫描零禁出；推荐列表/详情严格键与分类标签；前端静态无分数/百分比/答案文案；公开 DTO `sanitize` 命中即 500 |
+| 2 | 同意门控 | ✅ | 单方不 effective；`effective_since = max(granted_at)`；只有 effective_since 之后消息进结算；未同意不抽取/不建 dynamics |
+| 3 | 撤回语义 | ✅ | 撤回冻结并保留 dynamics/消息/features；聊天照常；重新同意仅新 epoch 消息计入（`message_count=1`）；从未 effective 的撤回不冻结 |
+| 4 | 淡化范围与地板 | ✅ | 卡片读取 `dynamics.opacity`，0.20 地板；T→T+2 苏小满 presence 0.3525→0.2795→0.2307、opacity 0.4820→0.4236→0.3846（仍存在）；聊天气泡 `opacity:1 !important`；好友 1.0/1.0 `friend` 置顶不淡化 |
+| 5 | 底线优先 | ✅（API gate + engine 32 tests） | 好友/已有会话/屏蔽/举报/关系预期硬冲突全部排除；block 后新开聊 403；互补不能抵消硬冲突 |
+| 6 | 第三方 LLM 口径 | ✅（v1 范围） | 默认本地确定性抽取，无外网；配 `PI_LOVE_LLM_*` 才走 OpenAI-compatible；真实 provider 未验证 |
+| 7 | 产品话术 | ✅ | 推荐理由/话题/前端文案温和克制，无「算法/系统/匹配度/置信度/%/一定互补」等 |
+
+### 3.2 流程与行为
+
+- **seed 初始状态**（林夏视角，active 顺序）：许青禾 `1.0/1.0/friend`（置顶）→ 周屿 `0.9541/0.9633/active` → 陆澈 `0.5/1.0/default` → 苏小满 `0.3525/0.4820/active`；初始 job：许青禾 processed(6)、周屿 processed(21)、苏小满 processed(2)、陆澈 skipped_not_effective(0)。
+- **推荐**：林夏 5 候选（白露、陈予安、江晚、温以宁、顾青柠）；顾青柠理由 = 2 common + 1 complement，label 为「可能的共同点 / 可能的互补点」；`stated_similarity` 0.0 与 1.0 的排序确有变化（QA 记录）。
+- **同意 → 结算**：单方 → skipped_not_effective；同日双方同意且无新消息 → skipped_no_messages；T+1 → processed，`message_count=1`（同意前 3 条不计）；撤回 → frozen；重新同意仅新消息（T+3 processed，message_count=1，旧消息全保留）。
+- **好友 / 隐藏 / 屏蔽 / 越权**：好友申请需双方确认；好友隐藏/结束 409、恢复幂等；隐藏/结束只影响本人；ended 发送 409、hidden 可发；block/report 语义正确；未登录 401、非参与者 404、非管理员 403。
+- **管理**：`POST /api/admin/settlement` 返回 canonical outcomes；`counts` 顶层五值 + `outcome_totals` + `diagnostics`（无内部状态名）；重复运行不覆盖成功日特征；时间旅行 +2 后苏小满继续变淡；重置后回到 seed（旧 cookie 401、jobs=1）。
+- **启动/静态**：`/` 200 HTML；本地 JS/CSS 可访问；未知非 `/api` 路由 SPA fallback；未知 `/api/*` JSON 404。
+
+### 3.3 Lead 额外验证
+
+- 在真实 `python v1/run.py` 进程（8765 端口、独立 DB）上手工执行了登录→推荐→详情→开聊→发消息→同意→撤回冻结→隐藏/恢复→结算流程，结果符合契约。
+- 用 Node + jsdom 在真实 HTTP 后端上驱动完整前端主路径（登录→推荐→详情→开聊→发消息→同意→会话列表→管理页）：渲染正常、无 `undefined/NaN/[object Object]`，管理端 chips 显示「已处理 3 / 未双方同意 2」等，outcome 行不显示内部状态名。
+- 默认参数启动（`python v1/run.py`，无任何环境变量）验证通过，`/api/demo/users` 10 个、`/` 200。
+- 以上 jsdom/手工脚本是临时验证，不随仓库交付；可重复的门禁为 `scripts/verify_v1.py`。
+
+---
+
+## 4. 缺陷关闭表
+
+| 级别 | 缺陷 | 修复 | 状态 |
+| --- | --- | --- | --- |
+| 阻断 #1 | `engine_bridge._LOCK` 不可重入，`question_seed()` 再取锁 → 全新 DB 首次 seed 时 `create_app()`/`run.py` 死锁 | 改 `RLock` + 锁外解析 `_fn` | ✅ 独立复测关闭 |
+| 重要 #2 | `job.counts` 无顶层 canonical 计数，管理页 5 个 chip 为 0；内部状态名 `skipped_no_consent/settled` 随 job 落库 | engine 输出安全 counts；后端顶层 canonical 五值 + `outcome_totals` + `diagnostics`；前端 `countsFor` 兼容两种形状 | ✅ 独立复测关闭 |
+| 提示 #3 | declined 后 accept 返回 409，与契约 403/404 字面不符 | 改为 404 `friend_request_not_found` | ✅ 独立复测关闭 |
+
+已确认的非缺陷观察（写入契约/测试）：
+
+- `DynamicsView.state` 严格 `default`（无行）/`active`（有行未冻结）/`frozen`（撤回）/`friend`（好友展示）。
+- `card_dynamics` 对「最新消息晚于已结算日」的展示层 recency 抬升是**有意设计**（重新互动可恢复；不写回存储，下一次结算才落库）。
+- block 只排除推荐池 + 底线 gate；不改变 consent/friendship/visibility/dynamics，也不影响结算 outcome；block 不得置 frozen。
+- 好友无 dynamics 行时，`admin_state.dynamics` 可用 `friend` 展示（卡片 DTO 必须为 friend）。
+
+---
+
+## 5. 已知限制 / 未验证项（不阻断 v1 验收）
+
+1. **真实浏览器视觉/触屏**：Edge headless 在沙箱内无法启动（`crashpad/mojo 0x5`），无 Chrome；没有截图/录像证据。已完成真实 HTTP + jsdom 主路径与静态检查，**人工 390px 走查仍需用户完成**（§2 清单）。
+2. **真实第三方 LLM 未调用**：默认本地确定性抽取；`PI_LOVE_LLM_BASE_URL/API_KEY/MODEL` 的真实网络、超时、失败/`partial/failed` 日特征未验证；无密钥时离线可用且不阻塞。
+3. **`failed` outcome** 未在独立 E2E 触发（需故障注入）；其余四种（processed / skipped_no_messages / skipped_not_effective / frozen）已实测。
+4. **并发/双浏览器同时写**未压测（顺序 TestClient + 单 live 客户端）；演示为 2 人低频交互，风险低但需人工带两个窗口走查。
+5. **PostgreSQL / Docker 未运行**（v1 按设计用 SQLite；生产 schema 仍是 `docs/prototype/data/schema.sql`）。
+6. `/api/admin/export` 仅管理员且已验证 401/403，但含原始答案/邮箱，**仅验收用，生产应移除或最小化**；`/api/auth/demo` 后门与种子账号 `is_admin=1` 仅本地演示，生产必须关闭/移除。
+7. 时间旅行只验证向前 +1/+2；未验证回退到过去/非连续日期；边界输入未穷举。
+8. v1 与生产蓝图的偏差（已披露）：Cookie 会话非 Bearer JWT；API 加 `/api` 前缀且为精简 DTO（但公开禁出字段规则相同）；聊天 1.2s / 会话列表 2s 轮询非 WebSocket；SQLite 非 PostgreSQL；管理端触发同步结算非 APScheduler；演示用题目/种子与 prototype mock 不同（使用算法 Q01–Q11）。
+
+---
+
+## 6. 交付物清单
+
+| 交付 | 路径 |
+| --- | --- |
+| v1 启动入口 | `v1/run.py`（`python v1/run.py`） |
+| v1 运行/验收说明 | `v1/README.md` |
+| 后端（Starlette + SQLite + API + seed） | `v1/backend/`（含 `tests/test_backend.py` 25 tests） |
+| 算法桥（封装 `prototype/algo_ref`） | `v1/engine/`（含 `tests/test_engine.py` 32 tests；`README.md`） |
+| 前端 SPA | `v1/web/`（`index.html`、`js/`、`css/app.css`、`qa/selftest.js` 252 tests、`README.md`） |
+| 独立 QA 测试 | `v1/tests/`（26 tests） |
+| 独立 QA 门禁脚本 | `scripts/verify_v1.py` |
+| 冻结契约 | `docs/v1/CONTRACT.md` |
+| 独立 QA 报告 | `docs/v1/QA-REPORT.md` |
+| 本报告 | `docs/v1/verification-report.md` |
+| 历史原型（保留） | `prototype/`、`docs/prototype/` |
+
+> 所有 v1 工作均在本地工作区完成，**未 git commit**。`v1/data/`、`.tmp/` 为 gitignored 运行产物。
+
+---
+
+## 7. 下一步建议
+
+1. **先由用户按 §2 清单过一遍浏览器主路径与 390px 视觉**；记录任何 UI 文案/间距/交互问题。
+2. 如果验收通过，下一步可以按 48h 计划把 v1 收敛到生产骨架：换 PostgreSQL（执行 `docs/prototype/data/schema.sql`）、接真实 LLM provider、替换轮询为 WebSocket、Cookie→JWT、加 CSRF/限流/审计、移除演示后门与 `/api/admin/export`。
+3. 产品待确认项：`public_tags` 是否允许价值观短语（v1 保持算法参考口径：仅 interests/style 公共标签）；其余如推荐量/`alpha_mid` 参数按需调整。
+4. 可优先补的易用性：在 `v1/README.md` 之外接入一个「自动重置 + 一键跑完整演示」的管理按钮（当前已能手动点）；以及真实浏览器自动化（本机环境允许后）。
+
+---
+
+**最终判定：通过（v1 本地验收版）。** 一键启动：`python v1/run.py` → `http://127.0.0.1:8000/` → 林夏一键登录。

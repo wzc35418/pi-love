@@ -5,20 +5,53 @@
 ## 项目简介
 
 - 项目名称：pi-love
-- 一句话描述：（待补充）
-- 当前状态：初始化阶段（仓库刚建立）
+- 一句话描述：以价值观与精神契合为基础、同时允许互补的 1:1 私聊连接产品（主题「我爱你」，不按社会身份分类）。
+- 当前状态：**v1 本地可验收版已交付（48 小时 × 2 人 + AI）**：`v1/` 是 Starlette + SQLite + API 驱动 SPA 的可运行本地全栈版；原型阶段资产（`prototype/`、`docs/prototype/`）保留。尚未进入生产实现/部署。
 
 ## 技术栈与目录
 
-（待团队确定后补充：运行环境、依赖安装、启动方式、目录职责）
+- 目标技术栈（详见 `docs/开发计划书-v1.md` 第 3 节）：Next.js + TypeScript（前端），FastAPI + Python 3.12（API / WebSocket / 算法 / 每日任务），PostgreSQL 16，OpenAI 兼容 LLM；48h 原型不启用 pgvector / Redis / embedding。
+- v1 本地验收版（当前可运行）：
+  - `v1/run.py`：启动入口 `python v1/run.py` → `http://127.0.0.1:8000/`
+  - `v1/backend/`：Starlette + SQLite + API + seed + 静态托管（`v1/backend/README.md`）
+  - `v1/engine/`：算法桥，封装 `prototype/algo_ref`（`v1/engine/README.md`）
+  - `v1/web/`：纯静态 API 驱动 SPA（`v1/web/README.md`）
+  - `v1/tests/` + `scripts/verify_v1.py`：独立 QA 端到端验收
+  - `docs/v1/CONTRACT.md`、`docs/v1/QA-REPORT.md`、`docs/v1/verification-report.md`：契约、独立 QA 报告、Lead 验收报告
+- 原型阶段（历史保留）：
+  - `prototype/web/`：纯静态 HTML/CSS/JS 可点击原型（本地 mock，无构建、无网络）。
+  - `prototype/algo_ref/`：仅标准库的 Python 算法参考实现与 unittest（非生产代码）。
+  - `docs/prototype/`：UX、数据/API 契约、算法规格、自动化验收、独立审查。
+  - `scripts/`：自动化验证脚本（`verify_prototype.py`、`verify_v1.py`）。
+- v1 与生产偏差（Cookie、SQLite、轮询、本地抽取等）见 `docs/v1/CONTRACT.md` §6 与 `docs/v1/verification-report.md` §5。
 
 ## 常用命令
 
-```bash
-# 安装依赖（待补充）
-# 开发启动（待补充）
-# 测试（待补充）
+```powershell
+# 仓库根目录 pi-love/
+
+# v1 本地可验收版：一键启动（默认 http://127.0.0.1:8000/）
+python v1/run.py
+
+# v1 独立 QA 门禁（26 e2e/static tests + 真实启动 12 项 smoke）
+python scripts/verify_v1.py
+
+# v1 后端/引擎/前端自测
+python -m unittest discover -s v1/backend/tests -t .
+python -m unittest discover -s v1/engine/tests -t .
+node v1/web/qa/selftest.js
+
+# 原型阶段（历史）：可点击原型（纯静态）
+python -m http.server 5173 --directory prototype/web
+# 原型 Node 自测
+cd prototype/web; node qa/selftest.js; cd ../..
+# 算法参考实现测试
+python prototype/algo_ref/run_tests.py
+# 原型自动化验收检查
+python scripts/verify_prototype.py
 ```
+
+> 本机未安装 pytest；测试使用标准库 `unittest`。v1 不依赖 pip install / Docker / PostgreSQL / 真实 LLM 密钥；网页运行需要本机已有 Starlette、uvicorn、Pydantic、httpx。README 与验收报告均不依赖网络。
 
 ## Agent 协作规则
 

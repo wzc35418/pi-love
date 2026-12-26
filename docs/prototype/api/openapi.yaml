@@ -1,0 +1,3463 @@
+openapi: 3.1.0
+info:
+  title: pi-love API（48h Demo-P0 原型契约）
+  version: 1.1.1-prototype
+  summary: 以价值观与精神契合为基础的 1:1 私聊匹配原型 API
+  description: |
+    pi-love 48 小时 Demo-P0 的 HTTP + WebSocket 契约（OpenAPI 3.1）。
+
+    已确认口径：
+    - 48h × 2 人 + AI；允许将「双方有效同意的对话」交给第三方 LLM 处理。
+    - 匹配同意按对话、按用户记录；双方都同意才进入匹配。
+    - 撤回同意 = 停止更新：不再抽取、不再更新画像与会话动态；已有派生特征保留、不删除、不回溯重算；
+      该对话的会话动态冻结；普通聊天照常；双方重新同意后仅处理新同意时点之后的新消息。
+    - 淡化只作用于会话列表卡片（排序 + 透明度）；聊天内消息气泡不变。
+    - 推荐列表 / 详情 / 会话列表等公开 DTO 不返回任何匹配相关数值、百分比、排名权重或问卷答案；
+      推荐详情只给 `reasons[{type, label, text}]`。
+
+    数据模型：`../data/data-model.md` 与 `../data/schema.sql`；
+    行为细则（鉴权、WebSocket、错误、分页、幂等、撤回读取逻辑、禁出字段）：`./contract-notes.md`。
+  license:
+    name: Prototype draft（未定许可）
+  contact:
+    name: pi-love prototype team
+
+servers:
+  - url: http://localhost:8000
+    description: 本地开发（FastAPI）
+  - url: https://api.pi-love.example
+    description: 演示环境（占位，部署后再填）
+    x-placeholder: true
+
+tags:
+  - name: Auth
+    description: 注册、登录、刷新、登出、WebSocket 票据
+  - name: Profile
+    description: 只读画像摘要（无编辑画像接口）
+  - name: Questions
+    description: 固定问题树（首轮静态题，可跳过，答案不可编辑）
+  - name: Recommendations
+    description: 推荐列表与详情（无匹配数值、无答案）
+  - name: Conversations
+    description: 1:1 私聊会话、消息、可见性（hide/restore/end）
+  - name: Consents
+    description: 按对话的匹配同意 / 撤回（核心门控）
+  - name: Topics
+    description: 开场话题（2~3 条模板话题）
+  - name: Relationships
+    description: 双向确认加好友与通讯录
+  - name: Safety
+    description: 屏蔽、举报、屏蔽列表
+  - name: Expectations
+    description: 关系预期（顺其自然 / 只交朋友 / 只想恋爱）
+  - name: Realtime
+    description: WebSocket 通道与消息帧（见 x-websocket 与 contract-notes §8）
+  - name: Admin
+    description: 演示管理：种子数据、每日结算、任务日志、时间旅行（仅内网 + X-Admin-Token）
+
+security:
+  - bearerAuth: []
+
+paths:
+  # =====================================================================
+  # Auth
+  # =====================================================================
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: 注册（邮箱 + 密码）
+      description: |
+        创建用户、认证凭据与首个会话；返回 TokenPair。密码只以 Argon2id 哈希落库。
+        邮箱统一小写；已存在 → 409 `email_already_registered`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            examples:
+              demo:
+                summary: 演示账号注册
+                value:
+                  email: demo-a@pi-love.local
+                  password: demo-password-123
+                  display_name: 小A
+      responses:
+        '201':
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+              examples:
+                success:
+                  summary: 返回令牌对
+                  value:
+                    access_token: eyJhbGciOiJIUzI1NiJ9.demo
+                    token_type: Bearer
+                    expires_in: 900
+                    refresh_token: opaque-refresh-token-demo
+                    refresh_expires_in: 2592000
+                    user:
+                      id: 11111111-1111-4111-8111-111111111111
+                      display_name: 小A
+                      avatar_url: null
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: 登录
+      description: 邮箱（不区分大小写，服务端小写化）+ 密码。失败统一返回 401 `invalid_credentials`（不区分邮箱是否存在）。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: 刷新令牌（refresh 轮换）
+      description: |
+        提交 refresh_token，签发新的 access + refresh 对；旧会话被撤销并记录 replaced_by_session_id。
+        旧 refresh 再次使用 → 401 `invalid_refresh_token`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: 新的令牌对
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: 登出（撤销 refresh 会话）
+      description: |
+        需要 Bearer access token；提交当前 refresh_token 以撤销对应会话。成功返回 204。
+        已撤销或不存在按幂等成功处理（不泄露会话存在性）。access token 为短期 JWT，会在 15 分钟内自然过期。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      responses:
+        '204':
+          description: 已登出
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/ws-ticket:
+    post:
+      tags: [Auth]
+      operationId: createWsTicket
+      summary: 申请 WebSocket 一次性票据
+      description: |
+        返回短时效（默认 60 秒）、单次使用的不透明票据（只存哈希在 sessions）。WebSocket 握手时通过 `?ticket=` 提交；
+        握手成功即标记已使用。票据绑定当前会话；会话登出/刷新轮换后票据失效。
+      responses:
+        '201':
+          description: 已签发
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WsTicket'
+              examples:
+                ticket:
+                  summary: 60 秒单次票据
+                  value:
+                    ticket: ws_ticket_opaque_random_string_demo
+                    expires_in: 60
+                    expires_at: '2026-12-26T10:01:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me:
+    get:
+      tags: [Profile]
+      operationId: getMe
+      summary: 当前用户 + 只读画像摘要 + 关系预期 + 匹配倾向 + 答题进度
+      description: |
+        组合端点（计划书 5.2 的 `/me`）。返回账号展示信息、只读画像摘要、关系预期、明示的相近/互补倾向
+        （`matching_preference{stated_similarity, updated_at}`，默认 0.5）与 onboarding 进度。
+        不返回任何题目答案原文、维度原始取值、匹配相关数值或内部置信度。
+      responses:
+        '200':
+          description: 当前用户信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+              examples:
+                me:
+                  summary: 默认关系预期与中性匹配倾向
+                  value:
+                    user:
+                      id: 11111111-1111-4111-8111-111111111111
+                      display_name: 小A
+                      avatar_url: null
+                    relationship_expectation:
+                      mode: open
+                      hard_constraint: false
+                      updated_at: null
+                    matching_preference:
+                      stated_similarity: 0.5
+                      updated_at: null
+                    profile_summary:
+                      public_tags: ['喜欢户外', '享受阅读']
+                      public_line: '喜欢在慢节奏里认真聊想法的人'
+                    onboarding:
+                      round: 1
+                      total_questions: 11
+                      answered_count: 10
+                      skipped_count: 1
+                      completed: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /profile/me:
+    get:
+      tags: [Profile]
+      operationId: getMyProfile
+      summary: 只读画像摘要
+      description: |
+        只读：`profile_summary{public_tags, public_line}`（来自 explainable 且非敏感维度）+ onboarding 进度。
+        **没有**修改画像、标签、答案的端点（防伪装红线）。
+      responses:
+        '200':
+          description: 只读画像摘要
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileMeResponse'
+              examples:
+                summary:
+                  summary: 只读摘要示例
+                  value:
+                    profile_summary:
+                      public_tags: ['喜欢户外', '享受阅读', '偏好直接沟通']
+                      public_line: '喜欢在慢节奏里认真聊想法的人'
+                    onboarding:
+                      round: 1
+                      total_questions: 11
+                      answered_count: 10
+                      skipped_count: 1
+                      completed: true
+                    relationship_expectation:
+                      mode: open
+                      hard_constraint: false
+                      updated_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # =====================================================================
+  # Questions
+  # =====================================================================
+  /questions/next:
+    get:
+      tags: [Questions]
+      operationId: getNextQuestions
+      summary: 当前轮次未作答的题目
+      description: |
+        48h 只做单轮静态题（8~12 题）。返回当前轮次中尚未作答的题目，按 `sort_order` 升序；
+        全部答完（含跳过）后 `items` 为空、`progress.completed=true`。
+        题目 DTO 只含展示字段，不含维度映射与计分规则。
+      parameters:
+        - name: round
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          description: 轮次，默认 1（48h 只有一轮）。
+      responses:
+        '200':
+          description: 待答题目与进度
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuestionsNextResponse'
+              examples:
+                first:
+                  summary: 首轮第一题
+                  value:
+                    round: 1
+                    items:
+                      - id: 22222222-2222-4222-8222-222222222222
+                        round: 1
+                        sort_order: 0
+                        question_type: single_choice
+                        text: '周末你更想怎么过？'
+                        options:
+                          - key: outdoors
+                            label: '去户外走走'
+                          - key: home
+                            label: '在家安静待着'
+                          - key: friends
+                            label: '约朋友热闹一下'
+                        is_skippable: true
+                    progress:
+                      round: 1
+                      total_questions: 11
+                      answered_count: 0
+                      skipped_count: 0
+                      completed: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /questions/answers:
+    post:
+      tags: [Questions]
+      operationId: submitAnswers
+      summary: 提交一组回答（不可编辑；幂等）
+      description: |
+        提交一组回答或跳过。回答永久保留、**不可编辑**；每个用户每题最多一条记录。
+        幂等规则：同一题重复提交且结构化回答相同 → 200 `already_recorded`；回答不同 → 409 `answer_already_recorded`。
+        服务端按题目类型校验 `response` 形状；问卷答案原文不会出现在任何其他公开 DTO 中。
+        提交成功会异步/同步触发该用户问卷维度的初始画像观测（服务端内部；响应不返回画像数值）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswersSubmitRequest'
+            examples:
+              twoAnswers:
+                summary: 答两题，跳过一题
+                value:
+                  answers:
+                    - question_id: 22222222-2222-4222-8222-222222222222
+                      skipped: false
+                      response:
+                        selected_option_keys: [outdoors]
+                    - question_id: 33333333-3333-4333-8333-333333333333
+                      skipped: true
+                      response: {}
+      responses:
+        '200':
+          description: 提交结果（含幂等重放）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswersSubmitResponse'
+              examples:
+                accepted:
+                  summary: 已记录
+                  value:
+                    results:
+                      - question_id: 22222222-2222-4222-8222-222222222222
+                        status: recorded
+                        answer_id: 44444444-4444-4444-8444-444444444444
+                      - question_id: 33333333-3333-4333-8333-333333333333
+                        status: recorded
+                        answer_id: 55555555-5555-4555-8555-555555555555
+                    progress:
+                      round: 1
+                      total_questions: 11
+                      answered_count: 2
+                      skipped_count: 1
+                      completed: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  # =====================================================================
+  # Recommendations
+  # =====================================================================
+  /recommendations:
+    get:
+      tags: [Recommendations]
+      operationId: listRecommendations
+      summary: 推荐列表（只含头像、基本画像摘要、私聊入口）
+      description: |
+        生成或读取「当前业务日」的推荐批次；每个候选记录一条曝光（`recommendation_impressions`）。
+
+        公开 DTO 只包含 `candidate_id`、`display_name`、`avatar_url`、`profile_summary{public_tags, public_line}`。
+        不包含任何匹配相关数值、百分比、排名权重、内部置信度、维度取值或问卷答案。
+        已好友、已有会话、已隐藏/结束、被屏蔽、底线 gate 不通过、关系预期硬冲突的人不会出现。
+        默认返回当天已有批次；`refresh=true` 重新生成一个新批次（新曝光记录）。
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: 为 true 时重新生成当天批次（新 batch_id、新曝光记录）；默认复用当天最新批次。
+      responses:
+        '200':
+          description: 推荐列表（无匹配数值、无答案）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationsListResponse'
+              examples:
+                twoCandidates:
+                  summary: 两条推荐
+                  value:
+                    date: '2026-12-26'
+                    generated_at: '2026-12-26T09:00:00Z'
+                    items:
+                      - candidate_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                        display_name: 小B
+                        avatar_url: null
+                        profile_summary:
+                          public_tags: ['喜欢户外', '享受阅读']
+                          public_line: '周末常去山里走走，也爱安静地读点东西'
+                      - candidate_id: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+                        display_name: 小C
+                        avatar_url: https://example.invalid/avatars/c.png
+                        profile_summary:
+                          public_tags: ['偏好即兴', '热爱音乐']
+                          public_line: '想到什么就去做，喜欢现场演出'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /recommendations/{candidate_id}:
+    get:
+      tags: [Recommendations]
+      operationId: getRecommendationDetail
+      summary: 推荐详情（只给共同点 / 互补点理由）
+      description: |
+        返回候选头像、基本画像摘要与 `reasons[{type, label, text}]`。
+        - `type ∈ {common, complement}` 区分共同点/互补点；`label` 为**分类展示标签**（UX 现有：「可能的共同点」/「可能的互补点」这类，不是单个维度名）；`text` 为模板句；
+          三者都不含任何数字、百分比、答案原文、敏感维度或对对方的定性。48h 不额外返回「维度展示名」字段（如需显示维度名由展示层另定，不属本 DTO）。
+        - 1~2 条共同点 + 0~1 条互补点；没有证据时允许 `reasons` 为空数组（不编造）。
+        - 只允许查询当前业务日推荐批次中的候选；否则 404 `recommendation_not_found`（从列表进入详情）。
+        - 详情访问记录 `recommendation_detail_viewed` 埋点（不产生新的曝光名次）。
+        - 不包含任何匹配相关数值、内部置信度、维度取值或问卷答案。
+      parameters:
+        - $ref: '#/components/parameters/CandidateId'
+      responses:
+        '200':
+          description: 推荐详情（只含理由）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationDetail'
+              examples:
+                detail:
+                  summary: 一条共同点 + 一条互补点
+                  value:
+                    candidate_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                    display_name: 小B
+                    avatar_url: null
+                    profile_summary:
+                      public_tags: ['喜欢户外', '享受阅读']
+                      public_line: '周末常去山里走走，也爱安静地读点东西'
+                    reasons:
+                      - type: common
+                        label: '可能的共同点'
+                        text: '你们都很享受在户外和阅读之间切换节奏'
+                      - type: complement
+                        label: '可能的互补点'
+                        text: 'TA 更习惯提前计划，你更随性一些，或许能互相带来新的体验'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  # =====================================================================
+  # Conversations / Messages
+  # =====================================================================
+  /conversations:
+    get:
+      tags: [Conversations]
+      operationId: listConversations
+      summary: 会话列表（会话列表卡片；含排序、presence/opacity、同意与好友状态）
+      description: |
+        返回当前用户的会话卡片，按展示顺序排列：
+        1. 好友会话置顶（`pinned=true`、`is_friend=true`、`dynamics.state=friend`、`dynamics.opacity=1`）；
+        2. 其余卡片按服务端 `order_key`（48h = `presence`）降序；平局次级键统一为「**最新消息时间降序 → `conversation_id` 升序**」
+           （与算法 dto 与原型一致；无消息的会话视为最旧；最新消息日写入 `dynamics.inputs.last_message_day` 供审计）；
+           没有 dynamics 行（未同意 / 未结算 / 未进入匹配）统一按默认 `presence=0.50, opacity=1.0, state=default` 参与排序
+           （不再用 1.0 排最前）；宽限期由算法保证（行存在时 `presence ≥ 0.60`）。
+
+        `state` 过滤当前用户的可见性：`active`（默认，含好友）、`hidden`、`ended`、`all`。
+        隐藏 / 结束只影响本人，且**只能本人恢复**；系统不会自动把 hidden/ended 的人放回推荐或主动恢复。
+        `dynamics.presence` / `dynamics.opacity` 只用于会话列表卡片的排序与透明度，不是匹配分；
+        聊天内消息气泡不受影响。
+        撤回后该对话动态冻结（`dynamics.state=frozen`、`consent.frozen=true`），数值保持最后一次结算结果；
+        `consent.frozen` 只由撤回触发，block/report/hide/end/restore 与好友确认都不会置 frozen。
+        好友关系不改变匹配同意：双方 effective 的好友会话仍参与抽取/结算，未同意则照常跳过。
+        列表 DTO 不含任何匹配相关数值或问卷答案；`presence`/`opacity` 除外（计划书 5.2 明确要求）。
+      parameters:
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [active, hidden, ended, all]
+            default: active
+          description: 按当前用户的会话可见性过滤；`all` 用于账号聚合视图，历史页面用 `hidden` / `ended`。
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: 会话卡片列表（按展示顺序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationListResponse'
+              examples:
+                activeCards:
+                  summary: 一个好友置顶 + 一个已同意且冻结的普通会话
+                  value:
+                    items:
+                      - conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                        peer:
+                          id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                          display_name: 小B
+                          avatar_url: null
+                        state: active
+                        friend_state: friends
+                        friend_request_id: dddddddd-dddd-4ddd-8ddd-dddddddddddd
+                        consent:
+                          conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                          my_status: granted
+                          peer_status: granted
+                          effective: true
+                          effective_since: '2026-12-20T10:00:00Z'
+                          frozen: false
+                        dynamics:
+                          presence: 1.0
+                          opacity: 1.0
+                          state: friend
+                          computed_for_date: '2026-12-25'
+                        pinned: true
+                        is_friend: true
+                        last_message:
+                          sender_user_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                          body_preview: '周末一起去看展吗？'
+                          seq: 31
+                          created_at: '2026-12-25T12:30:00Z'
+                      - conversation_id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+                        peer:
+                          id: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+                          display_name: 小C
+                          avatar_url: null
+                        state: active
+                        friend_state: none
+                        friend_request_id: null
+                        consent:
+                          conversation_id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+                          my_status: revoked
+                          peer_status: granted
+                          effective: false
+                          effective_since: null
+                          frozen: true
+                        dynamics:
+                          presence: 0.61
+                          opacity: 0.688
+                          state: frozen
+                          computed_for_date: '2026-12-24'
+                        pinned: false
+                        is_friend: false
+                        last_message:
+                          sender_user_id: 11111111-1111-4111-8111-111111111111
+                          body_preview: '好呀，明天聊'
+                          seq: 8
+                          created_at: '2026-12-24T20:10:00Z'
+                    page:
+                      limit: 20
+                      next_cursor: null
+                      has_more: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    post:
+      tags: [Conversations]
+      operationId: openConversation
+      summary: 直接打开私聊（无需对方先同意）
+      description: |
+        以 `target_user_id` 打开（或获取已有的）1:1 会话；一对用户最多一个会话。
+        **无需对方先同意**；双方各自通过 `PUT /conversations/{id}/match-consent` 决定是否用于匹配。
+        幂等：会话已存在 → 200 + `created=false`；新会话 → 201 + `created=true`。
+        任一方向存在 active block → 403 `blocked_relationship`；`target_user_id` 等于自己 → 422 `self_action_not_allowed`。
+        新会话会返回默认卡片（两个参与者 state=active，`friend_state=none`，`consent` 双方 none，`dynamics` 默认值）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationOpenRequest'
+            examples:
+              fromRecommendation:
+                summary: 从推荐打开
+                value:
+                  target_user_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                  opened_from: recommendation
+      responses:
+        '201':
+          description: 新建会话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationOpenResponse'
+        '200':
+          description: 已存在会话（幂等）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationOpenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /conversations/{conversation_id}:
+    get:
+      tags: [Conversations]
+      operationId: getConversation
+      summary: 会话详情（会话卡片视图）
+      description: |
+        返回当前用户视角的会话卡片（与列表项同构）：peer、本人可见性 state、friend_state、consent、dynamics、
+        置顶标记与最近消息预览。非参与者一律 404 `conversation_not_found`（不泄露会话是否存在）。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: 会话卡片
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationCard'
+              examples:
+                defaultDynamics:
+                  summary: 新打开、双方未同意、尚无 dynamics 行（默认 presence=0.50 / opacity=1.0 / state=default）
+                  value:
+                    conversation_id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+                    peer:
+                      id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                      display_name: 小B
+                      avatar_url: null
+                    state: active
+                    friend_state: none
+                    friend_request_id: null
+                    consent:
+                      conversation_id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+                      my_status: none
+                      peer_status: none
+                      effective: false
+                      effective_since: null
+                      frozen: false
+                    dynamics:
+                      presence: 0.5
+                      opacity: 1.0
+                      state: default
+                      computed_for_date: null
+                    pinned: false
+                    is_friend: false
+                    last_message: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /conversations/{conversation_id}/messages:
+    get:
+      tags: [Conversations]
+      operationId: listMessages
+      summary: 历史消息（按 seq 游标分页；用于历史加载与断线补拉）
+      description: |
+        返回 `seq` 升序的消息页；只返回本会话消息，非参与者 404。
+        - `before_seq`：加载更早的历史（`seq < before_seq`），按 seq 取最近的 `limit` 条，再升序返回；
+        - `after_seq`：断线补拉（`seq > after_seq`），按 seq 取最早的 `limit` 条，再升序返回；
+        - 两者互斥（同时提供 → 422 `validation_error`）；都不传 → 返回最新的 `limit` 条（升序）。
+        `page.has_more` 表示该请求方向上还有更多；`page.newest_seq` = 本页最大 seq，`page.oldest_seq` = 本页最小 seq。
+        消息先落库再推送；WebSocket 只做实时通知，断线后按 `after_seq` 补拉。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/BeforeSeq'
+        - $ref: '#/components/parameters/AfterSeq'
+        - $ref: '#/components/parameters/MessageLimit'
+      responses:
+        '200':
+          description: 消息页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+              examples:
+                page:
+                  summary: 两条消息（升序）
+                  value:
+                    conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                    items:
+                      - id: ffffffff-ffff-4fff-8fff-ffffffffffff
+                        conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                        sender_user_id: 11111111-1111-4111-8111-111111111111
+                        seq: 7
+                        body: '你好，看到你也喜欢户外'
+                        client_message_id: 10000000-0000-4000-8000-000000000001
+                        created_at: '2026-12-24T20:00:00Z'
+                      - id: 99999999-9999-4999-8999-999999999999
+                        conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                        sender_user_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                        seq: 8
+                        body: '是呀，最近刚去了趟山里'
+                        client_message_id: null
+                        created_at: '2026-12-24T20:02:00Z'
+                    page:
+                      limit: 50
+                      has_more: false
+                      newest_seq: 8
+                      oldest_seq: 7
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    post:
+      tags: [Conversations]
+      operationId: sendMessage
+      summary: 发送消息（WebSocket 的降级 / 非实时通道；发送幂等）
+      description: |
+        先落库再返回。`client_message_id` 必填，用于发送幂等：
+        - 同一 (会话, 发送者, client_message_id) 且正文相同 → 200 + `deduplicated=true`，返回原消息；
+        - 同一 client_message_id 但正文不同 → 409 `message_id_reused`；
+        - 新消息 → 201。
+        发送者必须是会话参与者；被屏蔽不影响发送（48h 默认，见 contract-notes §9）。
+        成功后会向双方在线 WebSocket 连接推送 `message.created`。
+        使用 WebSocket 时也使用同一 `client_message_id` 幂等键与相同落库逻辑。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+            examples:
+              hello:
+                summary: 发送一条消息
+                value:
+                  body: '你好，看到你也喜欢户外'
+                  client_message_id: 10000000-0000-4000-8000-000000000001
+      responses:
+        '201':
+          description: 已创建并落库
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendMessageResponse'
+        '200':
+          description: 幂等重放（已存在同一 client_message_id 的消息）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendMessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /conversations/{conversation_id}/match-consent:
+    put:
+      tags: [Consents]
+      operationId: grantMatchConsent
+      summary: 同意该对话用于匹配（幂等）
+      description: |
+        把当前用户对该会话的匹配同意置为 `granted`。
+
+        - 幂等：已经 `granted` → 200，不刷新 `granted_at`、不追加 consent_event、不改变 `effective_since`。
+        - 从 `none` 或 `revoked` 变为 `granted`：写 `granted_at=now()`、清除 `revoked_at`（`status=granted` 时必为 NULL）；
+          追加 `granted` 事件；若对方也已 granted → `effective=true`、`effective_since=max(双方 granted_at)`，
+          该会话进入后续结算（只处理 `created_at >= effective_since` 的新消息）。
+        - 重复调用不会把 `effective_since` 前移，因此不会切掉尚未处理的已同意消息。
+        - 响应 `ConsentView` 反映双方状态；`frozen` 表示会话动态因撤回被冻结（重新同意后仍保持到下一次结算才解除）。
+        - 与加好友确认是两套独立同意；`PUT` 不改变好友关系。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: 当前同意状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentView'
+              examples:
+                bothGranted:
+                  summary: 双方均已同意
+                  value:
+                    conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                    my_status: granted
+                    peer_status: granted
+                    effective: true
+                    effective_since: '2026-12-20T10:00:00Z'
+                    frozen: false
+                single:
+                  summary: 仅本人同意（尚未生效）
+                  value:
+                    conversation_id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+                    my_status: granted
+                    peer_status: none
+                    effective: false
+                    effective_since: null
+                    frozen: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Consents]
+      operationId: revokeMatchConsent
+      summary: 撤回该对话的匹配同意（幂等；停止更新、已有派生保留、动态冻结）
+      description: |
+        把当前用户对该会话的匹配同意置为 `revoked`（撤回）。
+
+        当且仅当状态从 `granted` 变为 `revoked` 时：
+        1. 写 `status=revoked, revoked_at=now()`，保留 `granted_at`；追加 `revoked` 审计事件；
+        2. `effective` 立即变为 false；
+        3. 该会话已有的 `conversation_dynamics` 立即冻结（`frozen=true`），`presence/opacity` 保持最后一次结算结果；
+        4. 后续结算不再抽取该会话、不更新画像证据、不更新该会话动态（LLM 不会被调用）；`job_runs` 记录 `frozen`；
+        5. **已有派生保留**：已写入的 `profile_observations` / 日特征 / 画像证据不删除、不禁用、不回溯重算，继续参与后续匹配；
+        6. **普通聊天照常**：仍可收发消息、查看历史、隐藏/结束/恢复/好友/安全操作；只是会话卡片排序与透明度不再更新；
+        7. 双方重新同意后只处理新同意时点（新 `effective_since`）之后的新消息，撤回期间的消息不补算。
+
+        幂等：当前已为 `revoked` 或对当前用户无同意记录（none）→ 200 返回当前状态，不重复追加事件、不改变数值。
+        响应 `ConsentView.frozen` 反映冻结状态；`consent.effective=false`。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: 撤回后的当前同意状态（动态冻结）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentView'
+              examples:
+                revokedFrozen:
+                  summary: 撤回后：有效同意为 false、动态冻结、已有派生保留
+                  value:
+                    conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                    my_status: revoked
+                    peer_status: granted
+                    effective: false
+                    effective_since: null
+                    frozen: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /conversations/{conversation_id}/topics:
+    get:
+      tags: [Topics]
+      operationId: getConversationTopics
+      summary: 获取开场话题（首次打开自动生成 2~3 条）
+      description: |
+        首次调用且没有 active 话题时，服务端按模板（可选 LLM 润色）生成 2~3 条并落库；之后返回同一批。
+        话题约束：不暴露画像细节、不引用聊天原文、不提「系统觉得你们匹配」、不涉及敏感维度。
+        DTO 只返回 `id / position / text`；`kind` 与 `source_dimension_keys` 为内部字段，不对外。
+        非参与者 404。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: 开场话题（2~3 条）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopicsResponse'
+              examples:
+                topics:
+                  summary: 三条模板话题
+                  value:
+                    conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                    topics:
+                      - id: 12121212-1212-4212-8212-121212121212
+                        position: 1
+                        text: '最近有什么让你觉得特别放松的户外时刻吗？'
+                      - id: 13131313-1313-4313-8313-131313131313
+                        position: 2
+                        text: '你最近在读什么？有什么想推荐的吗？'
+                      - id: 14141414-1414-4414-8414-141414141414
+                        position: 3
+                        text: '如果周末突然空出一天，你最想怎么安排？'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # =====================================================================
+  # Visibility (hide / restore / end)
+  # =====================================================================
+  /conversations/{conversation_id}/hide:
+    post:
+      tags: [Conversations]
+      operationId: hideConversation
+      summary: 隐藏会话（仅本人视图；只能本人从历史恢复）
+      description: |
+        将当前用户对该会话的可见性置为 `hidden`。只影响本人会话列表，不影响对方、不撤回匹配同意、不停止画像/动态结算。
+        允许 `active → hidden` 与 `hidden → hidden`（幂等）；`ended` 状态调用返回 409 `invalid_state_transition`（先 restore）。
+        **好友会话不可隐藏**：`friend_links.status='friends'` 时返回 409 `invalid_state_transition`（好友会话永久保留、不可 hide/end；
+        `conversation_participants.state` 保持 `active`，不写 hide 事件）。
+        状态真实变化时追加 `safety_events(hide)` 与埋点；重复调用不追加。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: 最新可见性状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationStateResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /conversations/{conversation_id}/end:
+    post:
+      tags: [Conversations]
+      operationId: endConversation
+      summary: 结束会话（仅本人视图；只能本人从历史恢复）
+      description: |
+        将当前用户对该会话的可见性置为 `ended`。`active → ended`、`hidden → ended` 允许；`ended → ended` 幂等。
+        **好友会话不可结束**：`friend_links.status='friends'` 时返回 409 `invalid_state_transition`（好友会话永久保留、不可 hide/end；
+        `conversation_participants.state` 保持 `active`，不写 end 事件）。
+        只影响本人列表（从默认列表移除，仅历史可见）；不影响对方、不撤回同意、不删除消息；系统不会主动恢复或再次推荐。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: 最新可见性状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationStateResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /conversations/{conversation_id}/restore:
+    post:
+      tags: [Conversations]
+      operationId: restoreConversation
+      summary: 从历史恢复会话（仅本人）
+      description: |
+        将当前用户对该会话的可见性恢复为 `active`。仅 `hidden` / `ended` 的本人可调用；`active` 调用幂等 200。
+        好友会话始终为 `active`（不可 hide/end），对其调用 restore 也自然幂等 200，不会把好友置为 hidden/ended。
+        恢复不会把对方放回推荐池（系统不主动再次推荐）；不改变同意状态；不发送通知。
+        状态真实变化时追加 `safety_events(restore)` 与埋点。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '200':
+          description: 最新可见性状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationStateResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # =====================================================================
+  # Relationships
+  # =====================================================================
+  /conversations/{conversation_id}/friend-request:
+    post:
+      tags: [Relationships]
+      operationId: requestFriend
+      summary: 发起加好友（双向确认的第一方）
+      description: |
+        需要双方确认；与匹配同意相互独立（加好友不自动同意匹配，反之亦然）。
+        - 无好友记录 → 201：创建 `pending`（requested_by=当前用户）；
+        - 本人已发起的 `pending` → 200 幂等返回该请求；
+        - **对方已发起 `pending`** → 200 直接成为 `friends`（accepted_by=当前用户，双方都点了才算确认）；
+        - 已是 `friends` → 200 幂等返回。
+        好友生效后：会话置顶、`opacity=1`、不参与淡化、双方退出推荐池；`GET /contacts` 可见。
+        好友关系**不改变匹配同意**：只要双方 effective=true，好友会话仍参与每日抽取/结算（画像/短期状态/动态照常更新）；未同意则照常 skip。
+        卡片置顶/不淡化只是展示覆盖，不写回 dynamics 数值；结算 outcome 不新增 `skipped_friend`。
+        响应为好友请求/关系视图（`FriendRequestView`）；会话卡片变化同时经 WebSocket `conversation.updated` 推送。
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      responses:
+        '201':
+          description: 已创建 pending 请求
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendRequestView'
+        '200':
+          description: 幂等返回既有请求，或直接成为好友
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendRequestView'
+              examples:
+                acceptedByMutualClick:
+                  summary: 对方已请求，本次调用直接成为好友
+                  value:
+                    id: dddddddd-dddd-4ddd-8ddd-dddddddddddd
+                    conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                    from_user_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                    to_user_id: 11111111-1111-4111-8111-111111111111
+                    status: friends
+                    created_at: '2026-12-24T09:00:00Z'
+                    accepted_at: '2026-12-24T09:05:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /friend-requests:
+    get:
+      tags: [Relationships]
+      operationId: listFriendRequests
+      summary: 待确认的好友请求（incoming / outgoing）
+      description: |
+        返回当前用户相关的 `pending` 好友请求；`direction=incoming`（别人请求我，待我确认）、`outgoing`（我请求别人）、`all`（默认，两者）。
+        已是 `friends` 的不在此列表（在 `/contacts`）。48h 无拒绝/取消请求。
+      parameters:
+        - name: direction
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, incoming, outgoing]
+            default: all
+      responses:
+        '200':
+          description: 待确认请求列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendRequestListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /friend-requests/{friend_request_id}/accept:
+    post:
+      tags: [Relationships]
+      operationId: acceptFriendRequest
+      summary: 确认加好友（双向确认的第二方）
+      description: |
+        由**被请求的一方**（非发起人）确认。成功后 `friend_links.status=friends`、记录 `accepted_by/accepted_at`。
+        - 已是 `friends`（且当前用户是确认人）→ 200 幂等；
+        - 发起人自己调用 → 409 `cannot_accept_own_request`；
+        - 非会话参与者 / 不存在 → 404 `friend_request_not_found`（不泄露）。
+        好友生效后：会话置顶、`opacity=1`、不参与淡化、双方退出推荐池、进入通讯录。
+      parameters:
+        - $ref: '#/components/parameters/FriendRequestId'
+      responses:
+        '200':
+          description: 好友关系已成立
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FriendRequestView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /contacts:
+    get:
+      tags: [Relationships]
+      operationId: listContacts
+      summary: 好友通讯录
+      description: |
+        返回 `friend_links.status=friends` 的对端用户与成为好友时间；好友会话永久保留、不被淡化、置顶显示，且双方不再进入彼此推荐池。
+      responses:
+        '200':
+          description: 通讯录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # =====================================================================
+  # Safety
+  # =====================================================================
+  /blocks:
+    post:
+      tags: [Safety]
+      operationId: blockUser
+      summary: 屏蔽用户（立即生效；不通知对方）
+      description: |
+        屏蔽立即生效：双方退出彼此的推荐池与推荐列表（底线 gate）；不通知对方；**不删除会话/消息**；不改变匹配同意状态；
+        **不改变会话动态，也不得把 `consent.frozen` 置为 true**（`frozen` 只由撤回 granted→revoked 触发）；
+        历史会话仍可打开（被屏蔽方仍能看到自己的会话卡片）。48h 不提供解除屏蔽、不禁止消息发送（未决点见 contract-notes §9）。
+        幂等：同一对用户已有 active block → 200 返回既有事件；否则 201 新建。可带 `client_event_id` 做客户端重试幂等。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockRequest'
+            examples:
+              block:
+                summary: 屏蔽并附原因
+                value:
+                  target_user_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                  conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                  reason_code: harassment
+                  client_event_id: 20000000-0000-4000-8000-000000000001
+      responses:
+        '201':
+          description: 已记录屏蔽
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafetyEventView'
+        '200':
+          description: 幂等重放（已有 active block 或相同 client_event_id）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafetyEventView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /me/blocked:
+    get:
+      tags: [Safety]
+      operationId: listBlockedUsers
+      summary: 我的屏蔽列表
+      description: 返回当前用户仍生效（active/reviewing）的屏蔽对象与时间；供 `/me` 页展示。不返回对方是否屏蔽了我。
+      responses:
+        '200':
+          description: 屏蔽列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockedListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /reports:
+    post:
+      tags: [Safety]
+      operationId: reportUser
+      summary: 举报用户 / 会话（独立于屏蔽；不通知对方）
+      description: |
+        写入 `safety_events(event_type=report)`，独立记录、不自动等于屏蔽；不通知对方；不删除消息；不改变匹配同意。
+        举报可作为底线 gate / 安全护栏输入（后续 P1 审核流）。`reason_code` 必填；`reason_text` 可选且不应包含无关隐私信息。
+        客户端重试可带 `client_event_id`：相同 `(actor, client_event_id)` → 200 返回原事件；否则 201。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportRequest'
+            examples:
+              report:
+                summary: 举报会话中的骚扰
+                value:
+                  target_user_id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+                  conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                  reason_code: harassment
+                  reason_text: '对方持续发送让我不舒服的内容'
+                  client_event_id: 30000000-0000-4000-8000-000000000001
+      responses:
+        '201':
+          description: 已记录举报
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafetyEventView'
+        '200':
+          description: 幂等重放（相同 client_event_id）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SafetyEventView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  # =====================================================================
+  # Relationship expectation
+  # =====================================================================
+  /me/relationship-expectation:
+    get:
+      tags: [Expectations]
+      operationId: getRelationshipExpectation
+      summary: 我的关系预期
+      responses:
+        '200':
+          description: 当前关系预期（无记录时返回 open / hard_constraint=false）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelationshipExpectationView'
+              examples:
+                open:
+                  summary: 默认顺其自然
+                  value:
+                    mode: open
+                    hard_constraint: false
+                    updated_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    put:
+      tags: [Expectations]
+      operationId: updateRelationshipExpectation
+      summary: 设置关系预期
+      description: |
+        `open`（顺其自然）只作参考；`friend_only`（只交朋友）与 `romance_only`（只想恋爱）为硬条件，进入底线 gate：
+        与对方的硬条件冲突时不可匹配（不可被互补抵消）。幂等：重复 PUT 相同值返回 200。
+        不进入画像维度，也不出现在推荐理由或对方可见的任何 DTO。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateExpectationRequest'
+            examples:
+              friendOnly:
+                summary: 只想交朋友（硬条件）
+                value:
+                  mode: friend_only
+      responses:
+        '200':
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RelationshipExpectationView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  # =====================================================================
+  # Matching preference (明示的相近/互补倾向；只作参考/探索先验)
+  # =====================================================================
+  /me/matching-preference:
+    get:
+      tags: [Expectations]
+      operationId: getMatchingPreference
+      summary: 我的相近/互补倾向
+      description: |
+        返回本人明示的 `stated_similarity`：0=更想认识相近的人，0.5=中性（默认），1=更想认识互补的人。
+        它只作参考与探索先验（与算法 `stated_preference = 1 - 2 * stated_similarity` 对齐），不是匹配结果/分数，
+        不进入画像维度、不作为硬门控、不暴露给他人、不出现在推荐理由或会话卡片中。无记录时返回默认 0.5、updated_at=null。
+      responses:
+        '200':
+          description: 当前倾向（默认中性）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchingPreferenceView'
+              examples:
+                defaultNeutral:
+                  summary: 默认中性
+                  value:
+                    stated_similarity: 0.5
+                    updated_at: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    put:
+      tags: [Expectations]
+      operationId: updateMatchingPreference
+      summary: 设置相近/互补倾向
+      description: |
+        设置 `stated_similarity`（number，0–1）：0=更想认识相近的人，0.5=中性，1=更想认识互补的人。
+        只作参考与探索先验：不进入画像维度/观测/聚合，不作为底线 gate 或硬条件，不改变匹配同意、关系预期、好友/屏蔽/可见性；
+        不暴露给他人，不出现在推荐理由/会话卡片/话题。幂等：重复 PUT 相同值返回 200；越界 → 422 `validation_error`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMatchingPreferenceRequest'
+            examples:
+              preferComplement:
+                summary: 更想认识互补的人（0.8）
+                value:
+                  stated_similarity: 0.8
+      responses:
+        '200':
+          description: 已保存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MatchingPreferenceView'
+              examples:
+                saved:
+                  summary: 已保存（更想互补）
+                  value:
+                    stated_similarity: 0.8
+                    updated_at: '2026-12-26T10:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  # =====================================================================
+  # Realtime (documented placeholder; actual frames in x-websocket)
+  # =====================================================================
+  /ws/chat:
+    get:
+      tags: [Realtime]
+      operationId: connectChatWebSocket
+      summary: WebSocket 握手（Upgrade；票据鉴权）
+      description: |
+        浏览器 WebSocket 连接地址：`ws://{host}/ws/chat?ticket={ticket}`（生产为 `wss://`）。
+        `ticket` 来自 `POST /auth/ws-ticket`（60 秒有效、单次使用）。握手成功后服务端立即发送 `hello` 帧。
+        本路径在 OpenAPI 中仅作文档占位；帧类型定义见 `components/schemas/Ws*` 与顶层 `x-websocket`，
+        完整协议、事件顺序、断线重连与限流见 `contract-notes.md §8`。
+      security: []
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          schema:
+            type: string
+          description: "POST /auth/ws-ticket 返回的一次性票据。"
+      responses:
+        '101':
+          description: 协议切换成功（WebSocket 已建立）
+        '401':
+          description: 票据无效/过期/已使用（握手拒绝，返回 Problem）
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+  # =====================================================================
+  # Admin (demo only: X-Admin-Token)
+  # =====================================================================
+  /admin/seed:
+    post:
+      tags: [Admin]
+      operationId: adminSeed
+      summary: 生成演示数据（幂等）
+      description: |
+        仅演示环境；`security: X-Admin-Token`（env 注入，不入库）。生成演示账号（含确定性邮箱，见 contract-notes §10）、
+        维度注册表与首轮题目、画像、会话与历史消息/同意记录（可选 7 天历史）。
+        幂等：同一 `scenario` 重新调用不会重复创建（按邮箱/自然键 upsert），返回 `already_seeded=true`。
+        不返回密码；演示账号口令见 contract-notes §10（仅演示）。可写 `job_runs(job_type=seed)`。
+      security:
+        - adminToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeedRequest'
+            examples:
+              default:
+                summary: 默认演示场景
+                value:
+                  scenario: demo
+                  include_history: true
+      responses:
+        '201':
+          description: 首次生成
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeedResponse'
+        '200':
+          description: 幂等重放（已 seed）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeedResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/jobs/settlement:
+    post:
+      tags: [Admin]
+      operationId: adminRunSettlement
+      summary: 手动触发某日结算（幂等）
+      description: |
+        仅演示/管理环境；`X-Admin-Token`。默认结算日 `day` = 当前业务逻辑日期（受时间旅行影响）；
+        窗口 = `day-7 ~ day-1`（Asia/Shanghai 自然日）。
+        - 已有 `succeeded` 的同日 run → 200 返回既有结果（`idempotent_replay=true`，不重算、不写新派生）；
+        - 有 `running` 同日 run → 409 `settlement_already_running`；
+        - 上次 `failed/partial` → 新建 attempt 重试（只重算未成功的会话/日期；已 `extracted` 的日特征不重算）。
+        结算按会话逐个执行：无有效同意的会话不会进入 LLM/派生写入，`results` 中记 `skipped_not_effective` 或 `frozen`；
+        撤回后动态冻结的会话 `dynamics_updated=false`、`dynamics_frozen=true`。单会话失败不影响整批。
+        好友关系不改变匹配同意：好友且双方 effective 仍按有效会话处理（processed / skipped_no_messages），未同意则 skipped_not_effective；
+        outcome 只有 processed / skipped_no_messages / skipped_not_effective / frozen / failed，不新增 skipped_friend。
+        `frozen` 只由撤回触发；block/report/hide/end/restore 不改变 consent/dynamics 与结算 outcome。
+        服务层必须用算法 `to_api_outcome`（算法参考实现 `settlement.py` / algorithm-spec §7.10）把内部 status 映射为
+        本 canonical outcome 后再写入 job_runs.stats / 响应；**不能把内部 status 名直接写入 `outcome`**。
+        实现内使用 Postgres advisory lock（按日期）+ `job_runs_one_success_per_day_uq` 保证并发安全。
+      security:
+        - adminToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettlementRequest'
+            examples:
+              day:
+                summary: 结算 2026-12-25（窗口 12-18 ~ 12-24）
+                value:
+                  day: '2026-12-25'
+      responses:
+        '201':
+          description: 已执行新结算任务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettlementResponse'
+              examples:
+                settlement:
+                  summary: 两个会话的结果（一个 processed，一个单方同意被跳过）
+                  value:
+                    run:
+                      id: 66666666-6666-4666-8666-666666666666
+                      job_type: daily_settlement
+                      target_date: '2026-12-25'
+                      attempt: 1
+                      idempotency_key: 'daily_settlement:2026-12-25:a1'
+                      status: succeeded
+                      trigger_source: admin
+                      is_demo_batch: false
+                      started_at: '2026-12-25T04:00:00Z'
+                      finished_at: '2026-12-25T04:00:07Z'
+                      error_summary: null
+                    window:
+                      start_date: '2026-12-18'
+                      end_date: '2026-12-24'
+                    results:
+                      - conversation_id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
+                        consent_effective: true
+                        outcome: processed
+                        message_count: 42
+                        observations_written: 5
+                        dynamics_updated: true
+                        dynamics_frozen: false
+                        note: null
+                      - conversation_id: eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee
+                        consent_effective: false
+                        outcome: skipped_not_effective
+                        message_count: 0
+                        observations_written: 0
+                        dynamics_updated: false
+                        dynamics_frozen: false
+                        note: '仅一方同意，不进入抽取/结算'
+                    totals:
+                      conversations_total: 2
+                      processed: 1
+                      skipped: 1
+                      frozen: 0
+                      failed: 0
+                    idempotent_replay: false
+        '200':
+          description: 幂等重放（当天已有成功结算）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettlementResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/jobs:
+    get:
+      tags: [Admin]
+      operationId: adminListJobs
+      summary: 任务列表（结算/种子）
+      description: |
+        按 `started_at` 倒序返回任务运行记录；`stats` 为 JSON 对象（结算任务形状见 SettlementStats；种子任务为其自身统计）。
+        不包含聊天原文与任何匹配相关数值。
+      security:
+        - adminToken: []
+      parameters:
+        - name: job_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [daily_settlement, seed]
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+          description: 结算日（仅 daily_settlement）。
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: 任务列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminJobListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /admin/jobs/{job_run_id}:
+    get:
+      tags: [Admin]
+      operationId: adminGetJob
+      summary: 任务详情（含每会话 outcome 与失败明细）
+      description: 返回单个 `job_runs` 记录；结算任务的 `stats` 含 `conversations[]` 与 `totals`（可证明单方同意被跳过、撤回后冻结）。不含聊天原文与匹配相关数值。
+      security:
+        - adminToken: []
+      parameters:
+        - $ref: '#/components/parameters/JobRunId'
+      responses:
+        '200':
+          description: 任务详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminJob'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/time-travel:
+    post:
+      tags: [Admin]
+      operationId: adminTimeTravel
+      summary: 演示用时间旅行（设置或清除业务逻辑日期）
+      description: |
+        仅当环境 `ALLOW_TIME_TRAVEL=true`（非生产）时可用；否则 403 `demo_time_travel_disabled`。
+        设置后，业务逻辑日期 `logical_date` 用于：推荐批次日期/`impression_date`、结算默认 `day`、宽限期与 recency 计算、
+        `analytics_events.logical_date`。**不改写**已有行的时间戳、不伪造消息时间；历史消息由 seed 生成。
+        `target_date: null` 表示清除（回到真实日期）。幂等：重复设置相同日期不产生额外效果。
+        设置写入 `app_settings.demo_time_travel`；之后管理员手动触发结算时 `trigger_source=time_travel`、`is_demo_batch=true`。
+      security:
+        - adminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimeTravelRequest'
+            examples:
+              setDay:
+                summary: 把业务日期设为 2026-12-25
+                value:
+                  target_date: '2026-12-25'
+              clear:
+                summary: 清除时间旅行
+                value:
+                  target_date: null
+      responses:
+        '200':
+          description: 当前时间旅行状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeTravelState'
+              examples:
+                set:
+                  summary: 已设为 2026-12-25
+                  value:
+                    enabled: true
+                    target_date: '2026-12-25'
+                    logical_date: '2026-12-25'
+                    real_date: '2026-12-24'
+                    offset_days: 1
+                    updated_at: '2026-12-24T10:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+# =====================================================================
+# WebSocket protocol (documentation extension; frames are in components.schemas)
+# =====================================================================
+x-websocket:
+  endpoint: /ws/chat
+  transport: wss
+  authentication: >-
+    浏览器通过 POST /auth/ws-ticket 获取 60 秒、单次使用的不透明票据，然后连接 ?ticket=...；
+    握手时服务端校验票据哈希（sessions.ws_ticket_hash）、过期与未使用，消费后标记 used_at。
+    浏览器 WebSocket 不能自定义 Authorization 头，因此不使用 Bearer；非浏览器客户端也应走票据。
+  envelope: '所有帧为 JSON 对象：{"v":1,"type":"...","ts":"<ISO-8601>","data":{...}}；客户端帧可省略 ts。'
+  client_frames:
+    - WsMessageSendFrame
+    - WsPingFrame
+  server_frames:
+    - WsHelloFrame
+    - WsMessageCreatedFrame
+    - WsConversationUpdatedFrame
+    - WsPongFrame
+    - WsErrorFrame
+  delivery: >-
+    消息先写入 Postgres（messages，事务内分配 seq）再向双方当前在线连接推送 message.created；
+    WebSocket 推送是至多一次的实时通知，数据库是唯一事实源；发送方用 client_message_id 对账，
+    未收到 message.created 可通过 POST /conversations/{id}/messages 重试或 GET messages?after_seq=... 补拉。
+  reconnection: >-
+    重连后先发 GET /conversations/{id}/messages?after_seq={last_seen_seq}&limit=200 补拉；
+    服务端 hello 帧带 logical_date 与 server_time，客户端据此对齐时间旅行下的业务日期。
+  guards: >-
+    仅推送当前用户作为参与者（conversation_participants）的会话；消息必须符合 1..4000 字符；
+    message.send 使用与 REST 相同的 client_message_id 幂等逻辑；错误用 error 帧（code 同 Problem.code）。
+  heartbeat: '客户端每 25 秒可发 {"v":1,"type":"ping","data":{}}；服务端回 pong。空闲 90 秒断开。'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        短期 access token（默认 15 分钟）。claims：sub=user_id、sid=session_id、exp、iat、jti。
+        refresh token 不用于 HTTP 鉴权，只用于 POST /auth/refresh。
+    adminToken:
+      type: apiKey
+      in: header
+      name: X-Admin-Token
+      description: >-
+        演示管理接口的共享密钥，从服务端 env `ADMIN_API_TOKEN` 读取（不进数据库、不进仓库、不进前端）；
+        常量时间比较；仅内网/演示环境启用。缺失或错误 → 401 `admin_token_invalid`。
+
+  parameters:
+    ConversationId:
+      name: conversation_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CandidateId:
+      name: candidate_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: 推荐候选用户 ID（来自推荐列表 `candidate_id`）。
+    FriendRequestId:
+      name: friend_request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    JobRunId:
+      name: job_run_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 512
+      description: 不透明游标（上一页返回的 `page.next_cursor`，base64url）；不合法 → 422。
+    BeforeSeq:
+      name: before_seq
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+      description: 加载更早历史（seq < before_seq）；与 after_seq 互斥。
+    AfterSeq:
+      name: after_seq
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+      description: 断线补拉（seq > after_seq）；与 before_seq 互斥。
+    MessageLimit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+
+  responses:
+    Unauthorized:
+      description: 未认证或令牌无效（HTTP 401，`application/problem+json`）
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            unauthenticated:
+              summary: access token 缺失/过期
+              value:
+                type: 'about:blank'
+                title: Unauthorized
+                status: 401
+                code: unauthenticated
+                detail: '请先登录'
+                request_id: req_demo_001
+    Forbidden:
+      description: 已认证但无权操作（HTTP 403，`application/problem+json`）
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            blocked:
+              summary: 被屏蔽关系（不能新开会话）
+              value:
+                type: 'about:blank'
+                title: Forbidden
+                status: 403
+                code: blocked_relationship
+                detail: '当前无法与对方建立新的会话'
+                request_id: req_demo_002
+    NotFound:
+      description: 资源不存在，或对当前用户不可见（统一 404，不泄露对象存在性；`application/problem+json`）
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            conversationNotFound:
+              summary: 会话不存在或非参与者
+              value:
+                type: 'about:blank'
+                title: Not Found
+                status: 404
+                code: conversation_not_found
+                detail: '会话不存在'
+                request_id: req_demo_003
+    Conflict:
+      description: 业务冲突（幂等键冲突、状态冲突、重复记录等；`application/problem+json`）
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            conflict:
+              summary: 示例冲突
+              value:
+                type: 'about:blank'
+                title: Conflict
+                status: 409
+                code: conflict
+                detail: '请求与当前状态冲突'
+                request_id: req_demo_004
+    ValidationError:
+      description: 请求校验失败（HTTP 422，`application/problem+json`；FastAPI 默认 422 需适配为本错误模型）
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            validation:
+              summary: 字段校验失败
+              value:
+                type: 'about:blank'
+                title: Unprocessable Entity
+                status: 422
+                code: validation_error
+                detail: '请求参数不合法'
+                request_id: req_demo_005
+                errors:
+                  - pointer: '/answers/0/question_id'
+                    message: 'must be a valid uuid'
+                    code: 'format_error'
+
+  schemas:
+    # -----------------------------------------------------------------
+    # Errors
+    # -----------------------------------------------------------------
+    ErrorCode:
+      type: string
+      description: 稳定错误码（客户端按 code 分支，不使用 detail 文案做逻辑判断）。
+      enum:
+        - validation_error
+        - unauthenticated
+        - invalid_credentials
+        - invalid_refresh_token
+        - admin_token_invalid
+        - forbidden
+        - not_found
+        - conversation_not_found
+        - friend_request_not_found
+        - recommendation_not_found
+        - conflict
+        - email_already_registered
+        - answer_already_recorded
+        - message_id_reused
+        - invalid_state_transition
+        - blocked_relationship
+        - self_action_not_allowed
+        - cannot_accept_own_request
+        - settlement_already_running
+        - demo_time_travel_disabled
+        - rate_limited
+        - internal_error
+
+    ValidationIssue:
+      type: object
+      required: [pointer, message]
+      properties:
+        pointer:
+          type: string
+          description: JSON Pointer（如 `/answers/0/question_id`）或字段路径。
+        message:
+          type: string
+        code:
+          type: [string, 'null']
+      additionalProperties: false
+
+    Problem:
+      type: object
+      description: >-
+        RFC 9457 Problem Details 扩展：保留 type/title/status/detail/instance，增加稳定 `code`、`request_id` 与可选 `errors[]`。
+        所有 4xx/5xx 响应都用 `application/problem+json`。
+      required: [type, title, status, code, request_id]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          default: 'about:blank'
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: [string, 'null']
+          format: uri-reference
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        request_id:
+          type: string
+          description: 请求追踪 ID（同时写入响应头 `X-Request-Id`）。
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationIssue'
+      additionalProperties: true
+
+    # -----------------------------------------------------------------
+    # Auth / Users
+    # -----------------------------------------------------------------
+    UserPublic:
+      type: object
+      required: [id, display_name, avatar_url]
+      properties:
+        id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        avatar_url:
+          type: [string, 'null']
+          maxLength: 2048
+      additionalProperties: false
+
+    RegisterRequest:
+      type: object
+      required: [email, password, display_name]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 60
+      additionalProperties: false
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 128
+      additionalProperties: false
+
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          minLength: 16
+          maxLength: 512
+      additionalProperties: false
+
+    LogoutRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          type: string
+          minLength: 16
+          maxLength: 512
+      additionalProperties: false
+
+    TokenPair:
+      type: object
+      required: [access_token, token_type, expires_in, refresh_token, refresh_expires_in, user]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          const: Bearer
+        expires_in:
+          type: integer
+          minimum: 1
+          description: access token 有效秒数（默认 900）。
+        refresh_token:
+          type: string
+        refresh_expires_in:
+          type: integer
+          minimum: 1
+          description: refresh token 有效秒数（默认 30 天）。
+        user:
+          $ref: '#/components/schemas/UserPublic'
+      additionalProperties: false
+
+    WsTicket:
+      type: object
+      required: [ticket, expires_in, expires_at]
+      properties:
+        ticket:
+          type: string
+          description: 不透明随机票据（单次使用；只存哈希在服务端）。
+        expires_in:
+          type: integer
+          minimum: 1
+          description: 有效秒数（默认 60）。
+        expires_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # Profile / Expectations
+    # -----------------------------------------------------------------
+    ProfileSummary:
+      type: object
+      description: 公开基本画像摘要（3~5 个非敏感标签 + 一句模板句）；不含问卷答案原文、维度取值、匹配相关数值或内部置信度。
+      required: [public_tags, public_line]
+      properties:
+        public_tags:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+        public_line:
+          type: string
+          maxLength: 160
+      additionalProperties: false
+
+    OnboardingProgress:
+      type: object
+      required: [round, total_questions, answered_count, skipped_count, completed]
+      properties:
+        round:
+          type: integer
+          minimum: 1
+        total_questions:
+          type: integer
+          minimum: 0
+        answered_count:
+          type: integer
+          minimum: 0
+        skipped_count:
+          type: integer
+          minimum: 0
+        completed:
+          type: boolean
+      additionalProperties: false
+
+    RelationshipExpectationMode:
+      type: string
+      enum: [open, friend_only, romance_only]
+      description: >-
+        open=顺其自然（只作参考）；friend_only=只交朋友（硬条件）；romance_only=只想恋爱（硬条件）。
+
+    RelationshipExpectationView:
+      type: object
+      required: [mode, hard_constraint, updated_at]
+      properties:
+        mode:
+          $ref: '#/components/schemas/RelationshipExpectationMode'
+        hard_constraint:
+          type: boolean
+          description: 仅 friend_only / romance_only 为 true。
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+      additionalProperties: false
+
+    UpdateExpectationRequest:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          $ref: '#/components/schemas/RelationshipExpectationMode'
+      additionalProperties: false
+
+    MatchingPreferenceView:
+      type: object
+      description: >-
+        本人明示的相近/互补倾向（只作参考/探索先验，不是匹配结果/分数；不暴露给他人、不进理由/卡片）。
+        stated_similarity：0=更想认识相近的人，0.5=中性（默认），1=更想认识互补的人。
+      required: [stated_similarity, updated_at]
+      properties:
+        stated_similarity:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 0=更想相近，0.5=中性（默认），1=更想互补。
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+          description: 最近一次设置时间；无记录（默认 0.5）时为 null。
+      additionalProperties: false
+
+    UpdateMatchingPreferenceRequest:
+      type: object
+      required: [stated_similarity]
+      properties:
+        stated_similarity:
+          type: number
+          minimum: 0
+          maximum: 1
+      additionalProperties: false
+
+    MeResponse:
+      type: object
+      required: [user, relationship_expectation, matching_preference, profile_summary, onboarding]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserPublic'
+        relationship_expectation:
+          $ref: '#/components/schemas/RelationshipExpectationView'
+        matching_preference:
+          $ref: '#/components/schemas/MatchingPreferenceView'
+        profile_summary:
+          $ref: '#/components/schemas/ProfileSummary'
+        onboarding:
+          $ref: '#/components/schemas/OnboardingProgress'
+      additionalProperties: false
+
+    ProfileMeResponse:
+      type: object
+      required: [profile_summary, onboarding, relationship_expectation]
+      properties:
+        profile_summary:
+          $ref: '#/components/schemas/ProfileSummary'
+        onboarding:
+          $ref: '#/components/schemas/OnboardingProgress'
+        relationship_expectation:
+          $ref: '#/components/schemas/RelationshipExpectationView'
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # Questions
+    # -----------------------------------------------------------------
+    QuestionOption:
+      type: object
+      required: [key, label]
+      properties:
+        key:
+          type: string
+          maxLength: 64
+        label:
+          type: string
+          maxLength: 200
+      additionalProperties: false
+
+    QuestionNode:
+      type: object
+      description: 题目公开 DTO（只含展示字段；不含维度映射、计分规则、答案）。
+      required: [id, round, sort_order, question_type, text, options, is_skippable]
+      properties:
+        id:
+          type: string
+          format: uuid
+        round:
+          type: integer
+          minimum: 1
+        sort_order:
+          type: integer
+          minimum: 0
+        question_type:
+          type: string
+          enum: [single_choice, multi_choice, likert, slider, ranking, open_text]
+          description: >-
+            likert = 离散量表（likert_value 1–7）；slider = 连续滑块（slider_value 0–1）；其余为选择/排序/开放文本。
+        text:
+          type: string
+          maxLength: 1000
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionOption'
+        is_skippable:
+          type: boolean
+      additionalProperties: false
+
+    QuestionsNextResponse:
+      type: object
+      required: [round, items, progress]
+      properties:
+        round:
+          type: integer
+          minimum: 1
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuestionNode'
+        progress:
+          $ref: '#/components/schemas/OnboardingProgress'
+      additionalProperties: false
+
+    AnswerResponse:
+      type: object
+      description: >-
+        结构化回答；按题目类型填写对应字段（服务端校验）。likert 题填 `likert_value`（1–7，离散量表）；
+        连续题（slider）填 `slider_value`（0–1）；两者按题目类型区分、可并存。
+      properties:
+        selected_option_keys:
+          type: array
+          items:
+            type: string
+            maxLength: 64
+          maxItems: 32
+        likert_value:
+          type: number
+          minimum: 1
+          maximum: 7
+          description: Likert 题（question_type=likert）的离散取值 1–7。
+        slider_value:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 连续滑块题（question_type=slider）的取值 0–1。
+        ranking:
+          type: array
+          items:
+            type: string
+            maxLength: 64
+          maxItems: 32
+        text:
+          type: string
+          maxLength: 2000
+      additionalProperties: false
+
+    AnswerSubmission:
+      type: object
+      required: [question_id]
+      properties:
+        question_id:
+          type: string
+          format: uuid
+        skipped:
+          type: boolean
+          default: false
+        response:
+          $ref: '#/components/schemas/AnswerResponse'
+      additionalProperties: false
+
+    AnswersSubmitRequest:
+      type: object
+      required: [answers]
+      properties:
+        answers:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/AnswerSubmission'
+      additionalProperties: false
+
+    AnswerResult:
+      type: object
+      required: [question_id, status, answer_id]
+      properties:
+        question_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [recorded, already_recorded]
+        answer_id:
+          type: string
+          format: uuid
+      additionalProperties: false
+
+    AnswersSubmitResponse:
+      type: object
+      required: [results, progress]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnswerResult'
+        progress:
+          $ref: '#/components/schemas/OnboardingProgress'
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # Recommendations
+    # -----------------------------------------------------------------
+    RecommendationItem:
+      type: object
+      description: >-
+        推荐列表项：只含头像、展示名与基本画像摘要（以及用于进入详情的 candidate_id）。
+        公开 DTO 禁止任何匹配相关数值、百分比、排名权重、内部置信度、维度取值或问卷答案。
+      required: [candidate_id, display_name, avatar_url, profile_summary]
+      properties:
+        candidate_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        avatar_url:
+          type: [string, 'null']
+        profile_summary:
+          $ref: '#/components/schemas/ProfileSummary'
+      additionalProperties: false
+
+    RecommendationsListResponse:
+      type: object
+      required: [date, generated_at, items]
+      properties:
+        date:
+          type: string
+          format: date
+          description: 推荐业务日期（受时间旅行影响的 logical date）。
+        generated_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecommendationItem'
+      additionalProperties: false
+
+    RecommendationReason:
+      type: object
+      description: >-
+        推荐理由（共同点或互补点）。type 仅 common / complement，用于区分共同点/互补点；
+        label 为分类展示标签（UX 现有：「可能的共同点」/「可能的互补点」这类，不是单个维度名）；text 为模板句。
+        三者都不含任何数字、百分比、答案原文、敏感维度或对他人的定性。没有证据时可不返回理由。
+      required: [type, label, text]
+      properties:
+        type:
+          type: string
+          enum: [common, complement]
+        label:
+          type: string
+          minLength: 1
+          maxLength: 40
+          description: 分类展示标签（例如「可能的共同点」/「可能的互补点」），与 type 对应；不是单个维度展示名，不含数值/敏感内容。
+        text:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 模板化理由句；不编造、不含数字。
+      additionalProperties: false
+
+    RecommendationDetail:
+      type: object
+      description: >-
+        推荐详情：候选基本画像摘要 + 理由数组（1~2 条共同点 + 0~1 条互补点）。
+        不含任何匹配相关数值、百分比、排名权重、内部置信度、维度取值或问卷答案。
+      required: [candidate_id, display_name, avatar_url, profile_summary, reasons]
+      properties:
+        candidate_id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+        avatar_url:
+          type: [string, 'null']
+        profile_summary:
+          $ref: '#/components/schemas/ProfileSummary'
+        reasons:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/RecommendationReason'
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # Conversations / Consents / Dynamics
+    # -----------------------------------------------------------------
+    ConsentStatus:
+      type: string
+      enum: [none, granted, revoked]
+      description: none=未同意（库中无行）；granted=同意；revoked=已撤回（停止更新、已有派生保留、动态冻结）。
+
+    ConsentView:
+      type: object
+      required: [conversation_id, my_status, peer_status, effective, effective_since, frozen]
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        my_status:
+          $ref: '#/components/schemas/ConsentStatus'
+        peer_status:
+          $ref: '#/components/schemas/ConsentStatus'
+        effective:
+          type: boolean
+          description: 双方均为 granted 时为 true；任一方缺失/撤回为 false。单方同意不进匹配。
+        effective_since:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            当前有效同意 epoch 的起点 = max(双方 granted_at)。只有 created_at >= effective_since 的消息进入抽取/行为统计；
+            撤回后重新同意时前移（只处理新消息，撤回期间消息不补算）。
+        frozen:
+          type: boolean
+          description: >-
+            会话动态是否因撤回而冻结（对应 conversation_dynamics.is_frozen）。**只由撤回（granted→revoked）触发**；
+            block / report / hide / end / restore / 好友确认都不会置 frozen。为 true 时 conversation 的排序/透明度保持最后一次结算结果；
+            重新同意后下一次结算才解除。
+      additionalProperties: false
+
+    DynamicsState:
+      type: string
+      enum: [default, active, frozen, friend]
+      description: >-
+        default=无 dynamics 行（未同意/未结算/未进入匹配；对外默认 presence=0.50、opacity=1.0）；
+        active=按结算更新（宽限期行存在时 presence ≥ 0.60，由算法保证）；
+        frozen=撤回后冻结（保留最后结果）；friend=好友置顶（presence=opacity=1，不参与淡化）。
+
+    DynamicsView:
+      type: object
+      description: 会话列表卡片的动态强度视图；只用于排序与透明度，不是匹配分，聊天内消息气泡不受影响。
+      required: [presence, opacity, state, computed_for_date]
+      properties:
+        presence:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: >-
+            存在感（地板约 0.15，绝不自动到 0）。无 dynamics 行（state=default）时对外默认 0.50 并参与排序；
+            宽限期由算法保证（行存在时 presence ≥ 0.60）；好友展示为 1.0。
+        opacity:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: >-
+            卡片透明度（地板约 0.2）。无 dynamics 行（state=default）时默认 1.0；好友为 1.0；
+            其余按 opacity_floor + (1 - opacity_floor) * presence 映射。
+        state:
+          $ref: '#/components/schemas/DynamicsState'
+        computed_for_date:
+          type: [string, 'null']
+          format: date
+          description: 最后一次结算日；default 时为 null。
+      additionalProperties: false
+
+    FriendState:
+      type: string
+      enum: [none, pending_out, pending_in, friends]
+      description: >-
+        none=无记录；pending_out=我已发起、等待对方确认；pending_in=对方已发起、等待我确认；friends=双方确认好友。
+        与匹配同意相互独立。
+
+    ConversationState:
+      type: string
+      enum: [active, hidden, ended]
+      description: >-
+        当前用户对该会话的可见性（每人一份）；好友状态另由 friend_state 表达。
+        好友会话（friend_links.status='friends'）恒为 active：hide/end 返回 409 invalid_state_transition。
+
+    LastMessage:
+      type: object
+      required: [sender_user_id, body_preview, seq, created_at]
+      properties:
+        sender_user_id:
+          type: string
+          format: uuid
+        body_preview:
+          type: string
+          maxLength: 120
+          description: 最近一条消息的纯文本预览（≤120 字符），只对本会话参与者返回。
+        seq:
+          type: integer
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    ConversationCard:
+      type: object
+      description: >-
+        会话列表/详情卡片（当前用户视角）。展示顺序由服务端返回顺序表达：好友置顶，其余按 order_key（=presence）降序；
+        无 dynamics 行时用默认 presence=0.50、opacity=1.0、state=default 参与排序（宽限期行存在时 presence ≥ 0.60）。
+        presence/opacity 位于 dynamics 内；不含任何其他匹配相关数值或问卷答案。
+        好友关系不改变匹配同意（effective 好友仍参与抽取/结算）；`consent.frozen` 只由撤回触发。
+      required:
+        - conversation_id
+        - peer
+        - state
+        - friend_state
+        - friend_request_id
+        - consent
+        - dynamics
+        - pinned
+        - is_friend
+        - last_message
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        peer:
+          $ref: '#/components/schemas/UserPublic'
+        state:
+          $ref: '#/components/schemas/ConversationState'
+        friend_state:
+          $ref: '#/components/schemas/FriendState'
+        friend_request_id:
+          type: [string, 'null']
+          format: uuid
+          description: 当 friend_state 为 pending_out / pending_in 时为对应 friend_links.id，否则 null。
+        consent:
+          $ref: '#/components/schemas/ConsentView'
+        dynamics:
+          $ref: '#/components/schemas/DynamicsView'
+        pinned:
+          type: boolean
+          description: 好友置顶（等价于 friend_state=friends 且 is_friend=true）。
+        is_friend:
+          type: boolean
+        last_message:
+          oneOf:
+            - $ref: '#/components/schemas/LastMessage'
+            - type: 'null'
+      additionalProperties: false
+
+    PageInfo:
+      type: object
+      required: [limit, next_cursor, has_more]
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+        next_cursor:
+          type: [string, 'null']
+        has_more:
+          type: boolean
+      additionalProperties: false
+
+    ConversationListResponse:
+      type: object
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConversationCard'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+      additionalProperties: false
+
+    ConversationOpenRequest:
+      type: object
+      required: [target_user_id]
+      properties:
+        target_user_id:
+          type: string
+          format: uuid
+        opened_from:
+          type: string
+          enum: [recommendation, direct]
+          default: recommendation
+      additionalProperties: false
+
+    ConversationOpenResponse:
+      type: object
+      required: [created, conversation]
+      properties:
+        created:
+          type: boolean
+        conversation:
+          $ref: '#/components/schemas/ConversationCard'
+      additionalProperties: false
+
+    ConversationStateResponse:
+      type: object
+      required: [conversation_id, state, changed, state_changed_at]
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        state:
+          $ref: '#/components/schemas/ConversationState'
+        changed:
+          type: boolean
+          description: 本次调用是否真实改变了状态（幂等重放为 false）。
+        state_changed_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    Message:
+      type: object
+      required: [id, conversation_id, sender_user_id, seq, body, client_message_id, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        conversation_id:
+          type: string
+          format: uuid
+        sender_user_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          minimum: 1
+        body:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        client_message_id:
+          type: [string, 'null']
+          format: uuid
+          description: 发送方幂等键；种子/迁移消息可为 null。
+        created_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    MessagePageInfo:
+      type: object
+      required: [limit, has_more, newest_seq, oldest_seq]
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+        has_more:
+          type: boolean
+        newest_seq:
+          type: [integer, 'null']
+          minimum: 1
+        oldest_seq:
+          type: [integer, 'null']
+          minimum: 1
+      additionalProperties: false
+
+    MessagePage:
+      type: object
+      required: [conversation_id, items, page]
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        items:
+          type: array
+          description: 按 seq 升序。
+          items:
+            $ref: '#/components/schemas/Message'
+        page:
+          $ref: '#/components/schemas/MessagePageInfo'
+      additionalProperties: false
+
+    SendMessageRequest:
+      type: object
+      required: [body, client_message_id]
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        client_message_id:
+          type: string
+          format: uuid
+      additionalProperties: false
+
+    SendMessageResponse:
+      type: object
+      required: [message, deduplicated]
+      properties:
+        message:
+          $ref: '#/components/schemas/Message'
+        deduplicated:
+          type: boolean
+          description: true=同一 client_message_id 的重放（未新建消息）。
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # Topics
+    # -----------------------------------------------------------------
+    TopicSuggestion:
+      type: object
+      description: 开场话题公开 DTO；只含 id/position/text，不含来源维度或画像细节。
+      required: [id, position, text]
+      properties:
+        id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+          minimum: 1
+          maximum: 5
+        text:
+          type: string
+          minLength: 1
+          maxLength: 200
+      additionalProperties: false
+
+    TopicsResponse:
+      type: object
+      required: [conversation_id, topics]
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        topics:
+          type: array
+          minItems: 2
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/TopicSuggestion'
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # Relationships
+    # -----------------------------------------------------------------
+    FriendRequestView:
+      type: object
+      required: [id, conversation_id, from_user_id, to_user_id, status, created_at, accepted_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        conversation_id:
+          type: string
+          format: uuid
+        from_user_id:
+          type: string
+          format: uuid
+        to_user_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, friends]
+        created_at:
+          type: string
+          format: date-time
+        accepted_at:
+          type: [string, 'null']
+          format: date-time
+      additionalProperties: false
+
+    FriendRequestListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FriendRequestView'
+      additionalProperties: false
+
+    Contact:
+      type: object
+      required: [user, conversation_id, friends_since]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserPublic'
+        conversation_id:
+          type: string
+          format: uuid
+        friends_since:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    ContactsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Contact'
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # Safety
+    # -----------------------------------------------------------------
+    BlockRequest:
+      type: object
+      required: [target_user_id]
+      properties:
+        target_user_id:
+          type: string
+          format: uuid
+        conversation_id:
+          type: [string, 'null']
+          format: uuid
+        reason_code:
+          type: [string, 'null']
+          maxLength: 40
+        client_event_id:
+          type: [string, 'null']
+          format: uuid
+      additionalProperties: false
+
+    ReportReasonCode:
+      type: string
+      enum: [harassment, hate_speech, sexual_content, spam, self_harm, other]
+
+    ReportRequest:
+      type: object
+      required: [target_user_id, reason_code]
+      properties:
+        target_user_id:
+          type: string
+          format: uuid
+        conversation_id:
+          type: [string, 'null']
+          format: uuid
+        reason_code:
+          $ref: '#/components/schemas/ReportReasonCode'
+        reason_text:
+          type: [string, 'null']
+          maxLength: 1000
+        client_event_id:
+          type: [string, 'null']
+          format: uuid
+      additionalProperties: false
+
+    SafetyEventView:
+      type: object
+      description: 安全事件公开返回（不包含举报正文 `reason_text`；只返回稳定元信息）。
+      required: [id, event_type, actor_user_id, target_user_id, conversation_id, reason_code, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        event_type:
+          type: string
+          enum: [block, report, hide, end, restore]
+        actor_user_id:
+          type: string
+          format: uuid
+        target_user_id:
+          type: [string, 'null']
+          format: uuid
+        conversation_id:
+          type: [string, 'null']
+          format: uuid
+        reason_code:
+          type: [string, 'null']
+        status:
+          type: string
+          enum: [recorded, active, reviewing, resolved, dismissed]
+        created_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    BlockedUser:
+      type: object
+      required: [user, blocked_at, conversation_id]
+      properties:
+        user:
+          $ref: '#/components/schemas/UserPublic'
+        blocked_at:
+          type: string
+          format: date-time
+        conversation_id:
+          type: [string, 'null']
+          format: uuid
+      additionalProperties: false
+
+    BlockedListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlockedUser'
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # Admin
+    # -----------------------------------------------------------------
+    SeedRequest:
+      type: object
+      properties:
+        scenario:
+          type: string
+          minLength: 1
+          maxLength: 40
+          default: demo
+        include_history:
+          type: boolean
+          default: true
+      additionalProperties: false
+
+    SeedUser:
+      type: object
+      required: [user_id, email, display_name]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+      additionalProperties: false
+
+    SeedResponse:
+      type: object
+      required: [scenario, already_seeded, users, conversations_seeded, messages_seeded, seeded_at]
+      properties:
+        scenario:
+          type: string
+        already_seeded:
+          type: boolean
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeedUser'
+        conversations_seeded:
+          type: integer
+          minimum: 0
+        messages_seeded:
+          type: integer
+          minimum: 0
+        seeded_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    SettlementRequest:
+      type: object
+      properties:
+        day:
+          type: [string, 'null']
+          format: date
+          description: 结算日 T（窗口 T-7 ~ T-1，Asia/Shanghai）；缺省 = 当前业务逻辑日期。
+      additionalProperties: false
+
+    SettlementConversationOutcome:
+      type: string
+      description: >-
+        结算每会话 outcome，只有这 5 个值、不新增 skipped_friend。
+        processed = effective 且窗口内有合格新消息被处理（新建/更新日特征，可能写观测；dynamics 按算法重算）；
+        skipped_no_messages = effective 但窗口内无可处理新消息（message_count=0、不调用 LLM；仍可按已有观测/宽限期重算或保留 dynamics，dynamics_updated 可为 true）；
+        skipped_not_effective = effective=false 且无 dynamics 行（未同意/从未有效；不抽取/不写派生/不更新 dynamics）；
+        frozen = effective=false 且已有 dynamics 行（撤回冻结；不更新、dynamics_updated=false、dynamics_frozen=true）；
+        failed = 单会话异常，保留旧值等待重试。
+        好友且双方 effective → processed / skipped_no_messages；好友但未双方同意 → skipped_not_effective；撤回 → frozen。
+      enum: [processed, skipped_no_messages, skipped_not_effective, frozen, failed]
+
+    SettlementConversationResult:
+      type: object
+      required:
+        - conversation_id
+        - consent_effective
+        - outcome
+        - message_count
+        - observations_written
+        - dynamics_updated
+        - dynamics_frozen
+        - note
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        consent_effective:
+          type: boolean
+          description: 结算读取时该会话的 effective 快照。
+        outcome:
+          $ref: '#/components/schemas/SettlementConversationOutcome'
+        message_count:
+          type: integer
+          minimum: 0
+          description: 本次处理/纳入的合格消息数（无有效同意或冻结时为 0）。
+        observations_written:
+          type: integer
+          minimum: 0
+        dynamics_updated:
+          type: boolean
+        dynamics_frozen:
+          type: boolean
+          description: true=该会话动态处于冻结状态（撤回后），本次未更新数值。
+        note:
+          type: [string, 'null']
+          description: 可读说明（如「仅一方同意，不进入抽取/结算」）；不含聊天原文。
+      additionalProperties: false
+
+    SettlementTotals:
+      type: object
+      required: [conversations_total, processed, skipped, frozen, failed]
+      properties:
+        conversations_total:
+          type: integer
+          minimum: 0
+        processed:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        frozen:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+
+    SettlementStats:
+      type: object
+      required: [conversations, totals]
+      properties:
+        conversations:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettlementConversationResult'
+        totals:
+          $ref: '#/components/schemas/SettlementTotals'
+      additionalProperties: false
+
+    SettlementRun:
+      type: object
+      required:
+        - id
+        - job_type
+        - target_date
+        - attempt
+        - idempotency_key
+        - status
+        - trigger_source
+        - is_demo_batch
+        - started_at
+        - finished_at
+        - error_summary
+      properties:
+        id:
+          type: string
+          format: uuid
+        job_type:
+          type: string
+          const: daily_settlement
+        target_date:
+          type: string
+          format: date
+        attempt:
+          type: integer
+          minimum: 1
+        idempotency_key:
+          type: string
+        status:
+          type: string
+          enum: [running, succeeded, partial, failed]
+        trigger_source:
+          type: string
+          enum: [scheduler, admin, seed, time_travel]
+        is_demo_batch:
+          type: boolean
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+        error_summary:
+          type: [string, 'null']
+          description: 汇总的可读错误信息；不含聊天原文与匹配相关数值。
+      additionalProperties: false
+
+    SettlementResponse:
+      type: object
+      required: [run, window, results, totals, idempotent_replay]
+      properties:
+        run:
+          $ref: '#/components/schemas/SettlementRun'
+        window:
+          type: object
+          required: [start_date, end_date]
+          properties:
+            start_date:
+              type: string
+              format: date
+            end_date:
+              type: string
+              format: date
+          additionalProperties: false
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettlementConversationResult'
+        totals:
+          $ref: '#/components/schemas/SettlementTotals'
+        idempotent_replay:
+          type: boolean
+          description: true=该结算日已有成功 run，本次直接返回既有结果（未重算）。
+      additionalProperties: false
+
+    AdminJob:
+      type: object
+      required:
+        - id
+        - job_type
+        - target_date
+        - attempt
+        - idempotency_key
+        - status
+        - trigger_source
+        - is_demo_batch
+        - started_at
+        - finished_at
+        - error_summary
+        - stats
+      properties:
+        id:
+          type: string
+          format: uuid
+        job_type:
+          type: string
+          enum: [daily_settlement, seed]
+        target_date:
+          type: [string, 'null']
+          format: date
+        attempt:
+          type: integer
+          minimum: 1
+        idempotency_key:
+          type: string
+        status:
+          type: string
+          enum: [running, succeeded, partial, failed]
+        trigger_source:
+          type: string
+          enum: [scheduler, admin, seed, time_travel]
+        is_demo_batch:
+          type: boolean
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+        error_summary:
+          type: [string, 'null']
+        stats:
+          type: object
+          description: >-
+            结算任务：SettlementStats 形状（conversations[] + totals）；种子任务：其自身统计。
+            不包含聊天原文与任何匹配相关数值。
+          additionalProperties: true
+      additionalProperties: false
+
+    AdminJobListResponse:
+      type: object
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminJob'
+        page:
+          $ref: '#/components/schemas/PageInfo'
+      additionalProperties: false
+
+    TimeTravelRequest:
+      type: object
+      required: [target_date]
+      properties:
+        target_date:
+          type: [string, 'null']
+          format: date
+          description: 业务逻辑日期 YYYY-MM-DD；null 表示清除时间旅行（回到真实日期）。
+      additionalProperties: false
+
+    TimeTravelState:
+      type: object
+      required: [enabled, target_date, logical_date, real_date, offset_days, updated_at]
+      properties:
+        enabled:
+          type: boolean
+          description: 环境是否允许时间旅行（ALLOW_TIME_TRAVEL）。
+        target_date:
+          type: [string, 'null']
+          format: date
+        logical_date:
+          type: string
+          format: date
+          description: 当前业务逻辑日期（无时间旅行时等于 real_date）。
+        real_date:
+          type: string
+          format: date
+          description: 服务器真实日期（Asia/Shanghai）。
+        offset_days:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+
+    # -----------------------------------------------------------------
+    # WebSocket frames
+    # -----------------------------------------------------------------
+    WsMessageSendData:
+      type: object
+      required: [conversation_id, client_message_id, body]
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        client_message_id:
+          type: string
+          format: uuid
+        body:
+          type: string
+          minLength: 1
+          maxLength: 4000
+      additionalProperties: false
+
+    WsMessageSendFrame:
+      type: object
+      description: 客户端 → 服务端：发送消息（落库 + 广播 message.created）。
+      required: [v, type, data]
+      properties:
+        v:
+          type: integer
+          const: 1
+        type:
+          type: string
+          const: message.send
+        ts:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/WsMessageSendData'
+      additionalProperties: false
+
+    WsPingFrame:
+      type: object
+      description: 客户端 → 服务端：心跳（服务端回 pong）。
+      required: [v, type]
+      properties:
+        v:
+          type: integer
+          const: 1
+        type:
+          type: string
+          const: ping
+        ts:
+          type: string
+          format: date-time
+        data:
+          type: object
+          additionalProperties: false
+      additionalProperties: false
+
+    WsHelloData:
+      type: object
+      required: [user_id, logical_date, server_time, heartbeat_interval_seconds, max_message_length]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        logical_date:
+          type: string
+          format: date
+        server_time:
+          type: string
+          format: date-time
+        heartbeat_interval_seconds:
+          type: integer
+          minimum: 1
+        max_message_length:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+
+    WsHelloFrame:
+      type: object
+      description: 服务端 → 客户端：握手成功后的第一帧。
+      required: [v, type, ts, data]
+      properties:
+        v:
+          type: integer
+          const: 1
+        type:
+          type: string
+          const: hello
+        ts:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/WsHelloData'
+      additionalProperties: false
+
+    WsMessageCreatedData:
+      type: object
+      required: [message]
+      properties:
+        message:
+          $ref: '#/components/schemas/Message'
+      additionalProperties: false
+
+    WsMessageCreatedFrame:
+      type: object
+      description: 服务端 → 客户端：新消息已落库并推送（发送方据此用 client_message_id 对账）。
+      required: [v, type, ts, data]
+      properties:
+        v:
+          type: integer
+          const: 1
+        type:
+          type: string
+          const: message.created
+        ts:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/WsMessageCreatedData'
+      additionalProperties: false
+
+    WsConversationUpdatedData:
+      type: object
+      required: [conversation_id, reason, conversation]
+      properties:
+        conversation_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          enum: [consent_changed, friend_changed, visibility_changed, dynamics_updated]
+        conversation:
+          $ref: '#/components/schemas/ConversationCard'
+      additionalProperties: false
+
+    WsConversationUpdatedFrame:
+      type: object
+      description: 服务端 → 客户端：会话状态变化（同意/好友/可见性/结算后的动态），`conversation` 为收件人视角的卡片。
+      required: [v, type, ts, data]
+      properties:
+        v:
+          type: integer
+          const: 1
+        type:
+          type: string
+          const: conversation.updated
+        ts:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/WsConversationUpdatedData'
+      additionalProperties: false
+
+    WsPongFrame:
+      type: object
+      description: 服务端 → 客户端：心跳响应。
+      required: [v, type, ts, data]
+      properties:
+        v:
+          type: integer
+          const: 1
+        type:
+          type: string
+          const: pong
+        ts:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [server_time]
+          properties:
+            server_time:
+              type: string
+              format: date-time
+          additionalProperties: false
+      additionalProperties: false
+
+    WsErrorData:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+        request_id:
+          type: [string, 'null']
+        client_message_id:
+          type: [string, 'null']
+          format: uuid
+        conversation_id:
+          type: [string, 'null']
+          format: uuid
+      additionalProperties: false
+
+    WsErrorFrame:
+      type: object
+      description: 服务端 → 客户端：帧级错误（如非参与者、校验失败、幂等冲突）；code 与 HTTP Problem.code 一致。
+      required: [v, type, ts, data]
+      properties:
+        v:
+          type: integer
+          const: 1
+        type:
+          type: string
+          const: error
+        ts:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/WsErrorData'
+      additionalProperties: false
+
+    WsClientFrame:
+      oneOf:
+        - $ref: '#/components/schemas/WsMessageSendFrame'
+        - $ref: '#/components/schemas/WsPingFrame'
+      discriminator:
+        propertyName: type
+        mapping:
+          message.send: '#/components/schemas/WsMessageSendFrame'
+          ping: '#/components/schemas/WsPingFrame'
+
+    WsServerFrame:
+      oneOf:
+        - $ref: '#/components/schemas/WsHelloFrame'
+        - $ref: '#/components/schemas/WsMessageCreatedFrame'
+        - $ref: '#/components/schemas/WsConversationUpdatedFrame'
+        - $ref: '#/components/schemas/WsPongFrame'
+        - $ref: '#/components/schemas/WsErrorFrame'
+      discriminator:
+        propertyName: type
+        mapping:
+          hello: '#/components/schemas/WsHelloFrame'
+          message.created: '#/components/schemas/WsMessageCreatedFrame'
+          conversation.updated: '#/components/schemas/WsConversationUpdatedFrame'
+          pong: '#/components/schemas/WsPongFrame'
+          error: '#/components/schemas/WsErrorFrame'

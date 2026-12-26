@@ -22,6 +22,7 @@ python v1/run.py
 | `start-v1.bat` | 默认库、端口 `8000`，打开主应用；服务已在运行则只打开浏览器 |
 | `start-lab.bat` | 打开 Lab `/lab.html`（服务未启动会先启动） |
 | `verify-v1.bat` | 跑独立 QA 门禁（39 tests + 21 live checks；使用临时库/端口，不碰默认库） |
+| `watch-upstream.bat` | 持续监听上游 `origin/master`；功能更新自动拉取并跑门禁；失败/无法测试写问题文档到 `docs/v1/upstream-watch/`（gitignored）。说明见 [`docs/v1/UPSTREAM-WATCH.md`](../docs/v1/UPSTREAM-WATCH.md) |
 
 > bat 会打开一个服务控制台窗口（`pi-love v1 server` / `pi-love team test server`）；保持它打开，Ctrl+C 或关窗口即停止。手动命令方式（不使用 bat）仍见下文。
 

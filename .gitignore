@@ -32,3 +32,6 @@ v1/**/__pycache__/
 .npm-cache/
 .pip-cache/
 .tmp/
+
+# Upstream watcher generated reports (kept local so auto-pull stays clean)
+docs/v1/upstream-watch/

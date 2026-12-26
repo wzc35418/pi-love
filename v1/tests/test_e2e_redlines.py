@@ -1076,6 +1076,17 @@ class TestApiRedlines(V1Case):
         aic = aic_path.read_text(encoding="utf-8")
         self.assertIn("爽文模式：未开启", aic)
         self.assertIn("关系状态：默认", aic)
+        captured_guard = {}
+
+        def fake_guard(api_key, messages, **kwargs):
+            captured_guard["messages"] = list(messages)
+            return "我觉得还需要再相处看看。"
+
+        with mock.patch("v1.backend.ai._post_chat", side_effect=fake_guard):
+            reply, err = ai.generate_reply_for_user("lin", "我想和你处对象", "sk-test-e2e")
+        self.assertIsNone(err)
+        self.assertEqual(reply, "我觉得还需要再相处看看。")
+        self.assertIn("【正常模式关系规则】", captured_guard["messages"][0]["content"])
 
         r = lin.get("/api/me/ai/memory")
         self.assertStatus(r, 200, "export memory")

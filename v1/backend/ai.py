@@ -47,7 +47,7 @@ EXPECTATION_LABELS = {
 }
 
 DEFAULT_ROLE_CARD_ID = "gentle_sister"
-AICONFIG_VERSION = "6"
+AICONFIG_VERSION = "7"
 MAX_AI_BUBBLES = 6
 HAREM_MODE_SETTING = "ai_harem_mode"
 RELATION_LABELS = {
@@ -679,6 +679,11 @@ def write_aiconfig(conn) -> None:
                 harem_lines.append("当前关系：对象——已经答应和用户处对象，请以恋人身份聊天，亲密、直白、有专属感，但保持自然不油腻。")
         else:
             harem_lines.append("爽文模式：未开启（正常模式）")
+            harem_lines.append(
+                "关系推进（正常模式）：用户提出交朋友、处对象、谈恋爱等关系请求时，不要一句就答应或确认关系；"
+                "先表达自己的真实感受、节奏和边界，至少需要更多相处与了解。历史或 memory 中此前确认过的朋友/对象关系，"
+                "如果与当前关系状态不一致，视为已失效，以本配置的关系状态为准。"
+            )
         out.extend(
             [
                 f"## 用户：{uid}",
@@ -985,6 +990,21 @@ def validate_api_key(api_key: str) -> bool:
 def generate_reply_for_user(user_id: str, user_message: str, api_key: str) -> tuple[Optional[str], Optional[str]]:
     """Call DeepSeek with aiconfig + memory context; return (reply, error)."""
     aiconfig_section = extract_aiconfig_section(user_id) or "当前用户的配置尚未生成"
+    harem_on = "爽文模式：已开启" in aiconfig_section
+    relation_request = detect_relation_request(user_message)
+    relation_guard = ""
+    if relation_request and harem_on:
+        relation_guard = (
+            "【爽文模式关系规则】当前爽文模式已开启。用户提出关系请求时直接同意并进入对应关系模式，"
+            "不要欲拒还迎或反复试探。\n\n"
+        )
+    elif relation_request and not harem_on:
+        relation_guard = (
+            "【正常模式关系规则】当前爽文模式未开启，用户刚提出关系请求。不要立刻同意，"
+            "不要用“好”“可以”“那就处对象”等方式确认关系；先表达自己的真实感受、节奏和边界，"
+            "至少需要更多了解。历史或 memory 里此前确认过的朋友/对象关系如果与当前 aiconfig 关系状态不一致，"
+            "一律视为已失效，以当前 aiconfig 的关系状态为准。\n\n"
+        )
     memory_section = extract_memory_section(user_id) or "还没有历史记忆"
     system_prompt = (
         "你是 pi-love 推荐列表里的 AI 模拟用户「鲸鱼」。\n"
@@ -992,7 +1012,7 @@ def generate_reply_for_user(user_id: str, user_message: str, api_key: str) -> tu
         "「当前使用角色卡」的 name/description/personality/scenario/first_mes/mes_example/system_prompt 进行扮演。\n\n"
         "如果 aiconfig 显示「爽文模式：已开启」，请遵循其中的好感度与关系设置：默认好感度拉满；"
         "用户提出交朋友或处对象等关系请求时直接同意，并按当前关系状态（朋友 / 对象）继续聊天。\n\n"
-        "【硬性输出规则】回复正文中绝不能出现括号，包括中文全角（）和英文半角()。"
+        + "【硬性输出规则】回复正文中绝不能出现括号，包括中文全角（）和英文半角()。"
         "括号里的动作、神态、语气、心理、场景或旁白只供你内部理解，绝不能显示给用户。"
         "只输出角色本人说出口的话，使用第一人称；不要写舞台提示，不要写旁白。\n\n"
         "如果你要连发多条消息，用 | 分隔每条；普通句子不要使用 |；每条会单独显示为一个气泡，通常 1-3 条，最多 6 条。\n\n"
@@ -1001,7 +1021,8 @@ def generate_reply_for_user(user_id: str, user_message: str, api_key: str) -> tu
         + "\n\n===== memory.md / 该用户最近对话 =====\n"
         + memory_section
         + "\n\n"
-        "回复要求：优先体现角色卡的性格、说话方式和场景，像真实、具体的人一样自然聊天，不要用客服式、模板式或 AI 助手口吻；"
+        + relation_guard
+        + "回复要求：优先体现角色卡的性格、说话方式和场景，像真实、具体的人一样自然聊天，不要用客服式、模板式或 AI 助手口吻；"
         "始终使用第一人称，只输出角色本人会在聊天里说出口的话；不要输出括号、动作、神态、旁白或心理活动。"
         "针对用户这次说的具体内容回应；多倾听、少盘问，不要连续追问或把聊天变成采访；大多数回复不提问，确实需要时最多问一个真正想知道的问题。"
         "让用户来提问，用户提问时先认真回答，再自然延伸；用户不想回答时不要追问，换个话题或安静陪着。"

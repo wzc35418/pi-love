@@ -997,7 +997,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
-        self.assertIn("aiconfig-version: 6", aic)
+        self.assertIn("aiconfig-version: 7", aic)
         self.assertIn("【硬性输出规则】", aic)
         self.assertIn("反鱼八股", aic)
         self.assertIn("让用户来提问", aic)
@@ -1115,6 +1115,7 @@ class BackendSelfTest(unittest.TestCase):
         aic = aic_path.read_text(encoding="utf-8")
         self.assertIn("爽文模式：未开启", aic)
         self.assertIn("关系状态：默认", aic)
+        self.assertIn("关系推进（正常模式）", aic)
 
         # provider call receives aiconfig + previous memory as system context
         captured = {}
@@ -1153,6 +1154,19 @@ class BackendSelfTest(unittest.TestCase):
         self.assertEqual(ai.detect_relation_request("想和你交朋友"), "friend")
         self.assertEqual(ai.detect_relation_request("想和你处对象"), "partner")
         self.assertIsNone(ai.detect_relation_request("我不想和你处对象"))
+        captured_normal = {}
+
+        def fake_post_normal(api_key, messages, **kwargs):
+            captured_normal["messages"] = list(messages)
+            return "我觉得还需要再相处看看。"
+
+        with mock.patch("v1.backend.ai._post_chat", side_effect=fake_post_normal):
+            reply, err = ai.generate_reply_for_user("lin", "我想和你处对象", "sk-test-secret")
+        self.assertIsNone(err)
+        self.assertEqual(reply, "我觉得还需要再相处看看。")
+        normal_text = captured_normal["messages"][0]["content"]
+        self.assertIn("【正常模式关系规则】", normal_text)
+        self.assertIn("不要立刻同意", normal_text)
         legacy = sqlite3.connect(":memory:")
         legacy.row_factory = sqlite3.Row
         legacy.execute("CREATE TABLE messages (id TEXT PRIMARY KEY, body TEXT, sender_id TEXT)")

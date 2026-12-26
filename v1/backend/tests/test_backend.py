@@ -945,6 +945,12 @@ class BackendSelfTest(unittest.TestCase):
             self.assertNotIn("(", card["first_mes"])
             self.assertNotIn("（", card["mes_example"])
             self.assertNotIn("(", card["mes_example"])
+        sister = next(c for c in ai0["role_cards"] if c["id"] == "gentle_sister")
+        senior = next(c for c in ai0["role_cards"] if c["id"] == "reliable_senior")
+        self.assertIn("项目上的事我不太懂", sister["mes_example"])
+        self.assertIn("项目、职场、技术", sister["system_prompt"])
+        self.assertIn("项目、职场或技术专家", sister["description"])
+        self.assertIn("只有你负责项目", senior["system_prompt"])
         # whale is not in recommendations before enabling
         self.assertNotIn("whale", [x["candidate_id"] for x in self.client.get("/api/recommendations").json()["items"]])
 
@@ -997,13 +1003,15 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
-        self.assertIn("aiconfig-version: 7", aic)
+        self.assertIn("aiconfig-version: 8", aic)
         self.assertIn("【硬性输出规则】", aic)
         self.assertIn("反鱼八股", aic)
         self.assertIn("让用户来提问", aic)
         self.assertIn("多倾听、少盘问", aic)
         self.assertIn("这句话稳", aic)
         self.assertIn("气泡拆分", aic)
+        self.assertIn("角色边界（禁止OOC）", aic)
+        self.assertIn("0.5–1 秒", aic)
         self.assertNotIn("sk-test-secret", aic)
         # an old/stale aiconfig is upgraded automatically on /api/me
         aic_path.write_text("# old aiconfig without role cards\n", encoding="utf-8")
@@ -1141,6 +1149,8 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("让用户来提问", system_text)
         self.assertIn("认同或不认同", system_text)
         self.assertIn("用 | 分隔", system_text)
+        self.assertIn("角色边界", system_text)
+        self.assertIn("0.5–1 秒", system_text)
         self.assertEqual(captured["messages"][1]["content"], "第二轮消息")
         # stage directions are stripped even if the model ignores the prompt
         with mock.patch(

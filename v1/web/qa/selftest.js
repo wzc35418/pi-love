@@ -617,7 +617,7 @@ function testStatic(V) {
   const order = ['/css/app.css', '/js/api.js', '/js/router.js', '/js/views.js', '/js/app.js'].map((s) => src.index.indexOf(s));
   check(order.every((n) => n !== -1) && order.every((n, i) => i === 0 || order[i - 1] < n), 'index loads CSS then api → router → views → app in order');
   check(src.index.includes('/js/api.js') && src.index.includes('/js/app.js') && src.index.includes('id="app"') && src.index.includes('id="overlay-root"') && src.index.includes('id="toast-root"'), 'index exposes app/overlay/toast roots');
-  check(src.app.includes('Array.isArray(res.replies)') && src.app.includes('var sentBatch = [res.message].concat(replyBatch)'), 'AI multi-bubble replies are merged into the chat immediately');
+  check(src.app.includes('Array.isArray(res.replies)') && src.app.includes('revealWhaleReplies') && src.app.includes('500 + Math.floor(Math.random() * 501)') && src.app.includes('if (sending && !force) return;'), 'AI bubbles reveal one by one with a random 0.5-1s delay and polling pauses during send');
   check(/<meta name="viewport"/.test(src.index) && /lang="zh-CN"/.test(src.index), 'mobile viewport + language are set');
 
   /* syntax compile all JS (app.js cannot run in Node without a DOM) */

@@ -432,13 +432,15 @@
       pollChat().catch(function () { /* transient polling failure is retried silently */ });
     }, 1200);
   }
-  async function pollChat() {
+  async function pollChat(force) {
+    if (sending && !force) return;
     if (!state.route || state.route.name !== 'chat' || !state.chat.card) return;
     if (document.hidden) return;
     var id = state.route.conversationId;
     var after = maxSeq(state.chat.messages);
     var results = await Promise.all([api.getConversation(id), api.getMessages(id, after, 200)]);
     if (!state.route || state.route.name !== 'chat' || state.route.conversationId !== id) return;
+    if (sending && !force) return;
     var incoming = (results[1] && Array.isArray(results[1].messages)) ? results[1].messages : [];
     var merged = V.mergeMessages(state.chat.messages, incoming);
     if (merged.length !== state.chat.messages.length) {
@@ -474,6 +476,22 @@
   }
   function genClientId() {
     return 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
+  }
+  function bubbleDelay() {
+    return 500 + Math.floor(Math.random() * 501);
+  }
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+  async function revealWhaleReplies(convId, replies) {
+    for (var i = 0; i < replies.length; i++) {
+      await sleep(bubbleDelay());
+      if (!(state.route && state.route.name === 'chat' && state.route.conversationId === convId)) return;
+      state.chat.messages = V.mergeMessages(state.chat.messages, [replies[i]]);
+      updateChatMessages();
+      var main = mainEl();
+      if (main) main.scrollTop = main.scrollHeight;
+    }
   }
   function findQuestion(qid) {
     var qs = (state.onboarding.data && state.onboarding.data.questions) || [];
@@ -526,18 +544,19 @@
       var res = await api.sendMessage(id, body, genClientId());
       if (!(state.route && state.route.name === 'chat' && state.route.conversationId === id)) { sending = false; return; }
       if (res && res.message) {
-        var replyBatch = Array.isArray(res.replies) ? res.replies : (res.reply ? [res.reply] : []);
-        var sentBatch = [res.message].concat(replyBatch);
-        state.chat.messages = V.mergeMessages(state.chat.messages, sentBatch);
+        var replyBatch = (Array.isArray(res.replies) ? res.replies : (res.reply ? [res.reply] : []))
+          .filter(function (m) { return m && m.sender_id === 'whale'; });
+        state.chat.messages = V.mergeMessages(state.chat.messages, [res.message]);
         state.ui.chatDraft = '';
         input.value = '';
         autoGrow(input);
         updateChatMessages();
         var sentMain = mainEl();
         if (sentMain) sentMain.scrollTop = sentMain.scrollHeight;
+        if (replyBatch.length) await revealWhaleReplies(id, replyBatch);
         if (res.ai_error) showToast(res.ai_error, 'error');
       } else {
-        await pollChat().catch(function () {});
+        await pollChat(true).catch(function () {});
         state.ui.chatDraft = '';
         input.value = '';
       }

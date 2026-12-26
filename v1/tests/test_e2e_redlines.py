@@ -994,6 +994,8 @@ class TestApiRedlines(V1Case):
         self.assertIn("当前使用角色卡：温柔大姐姐（gentle_sister）", aic)
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
+        self.assertIn("角色边界（禁止OOC）", aic)
+        self.assertIn("0.5–1 秒", aic)
         self.assertNotIn("sk-test-e2e", aic)
         ai_info = lin.get("/api/me").json()["ai_simulation"]
         self.assertEqual(ai_info["selected_role_card_id"], "gentle_sister")
@@ -1058,6 +1060,8 @@ class TestApiRedlines(V1Case):
         self.assertIn("aiconfig", system_text)
         self.assertIn("memory.md", system_text)
         self.assertIn("你好，我是鲸鱼。", system_text)
+        self.assertIn("禁止OOC", system_text)
+        self.assertIn("0.5–1 秒", system_text)
 
         # admin-only 爽文模式 is not exposed to users; it maxes favorability and accepts proposals
         r = lin.post("/api/admin/ai-harem-mode", json={"enabled": True})

@@ -45,7 +45,8 @@ from v1.backend.security import COOKIE_NAME  # noqa: E402
 DEMO_IDS = ("lin", "zhou", "su", "lu", "xu", "gu", "bai", "wen", "jiang", "chen")
 DEMO_PASSWORD = "pilove-demo-2026"
 CARD_KEYS = {
-    "conversation_id", "peer", "state", "pinned", "is_friend", "friend_state",
+    "conversation_id", "peer", "state", "end_mode", "peer_end_mode", "can_send", "unread",
+    "pinned", "is_friend", "friend_state",
     "friend_request_id", "consent", "dynamics", "last_message",
 }
 CONSENT_KEYS = {"conversation_id", "my_status", "peer_status", "effective", "effective_since", "frozen"}
@@ -412,11 +413,13 @@ class BackendSelfTest(unittest.TestCase):
         self.assertGreater(su["dynamics"]["presence"], 0.0)
         self.assertGreater(su["dynamics"]["opacity"], 0.0)
         lu = by_id["c_lin_lu"]
-        self.assertEqual(lu["dynamics"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
-        self.assertFalse(lu["consent"]["effective"])
+        self.assertEqual(lu["dynamics"]["state"], "active")
+        self.assertIsNotNone(lu["dynamics"]["computed_for_date"])
+        self.assertGreater(lu["dynamics"]["presence"], 0.5)
+        self.assertTrue(lu["consent"]["effective"])
         self.assertEqual(lu["consent"]["my_status"], "granted")
-        self.assertEqual(lu["consent"]["peer_status"], "none")
-        self.assertIsNone(lu["consent"]["effective_since"])
+        self.assertEqual(lu["consent"]["peer_status"], "granted")
+        self.assertIsNotNone(lu["consent"]["effective_since"])
         self.assertFalse(lu["consent"]["frozen"])
         self.assertFalse(lu["pinned"])
         self.assert_clean(r.json())
@@ -444,7 +447,9 @@ class BackendSelfTest(unittest.TestCase):
         card = self.card(cid)
         self.assertEqual(card["dynamics"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
         self.assertEqual(card["friend_state"], "none")
-        self.assertFalse(card["consent"]["effective"])
+        self.assertTrue(card["consent"]["effective"])
+        self.assertEqual(card["consent"]["my_status"], "granted")
+        self.assertEqual(card["consent"]["peer_status"], "granted")
         self.assertIsNone(card["last_message"])
 
         # validation
@@ -496,127 +501,102 @@ class BackendSelfTest(unittest.TestCase):
         self.assertNotIn("gu", [it["candidate_id"] for it in r.json()["items"]])
         self.assertEqual(len(r.json()["items"]), 4)
 
-    # -- 5. consent / withdrawal -------------------------------------------
-    def test_consent_single_side_effective_and_withdrawal_freezes_without_deleting(self) -> None:
-        # use lin<->gu (new conversation)
+    # -- 5. matching account switch / opt-out / backfill --------------------
+    def test_matching_default_on_opt_out_and_backfill(self) -> None:
         r = self.client.post("/api/conversations", json={"target_user_id": "gu"})
         cid = r.json()["conversation_id"]
-        r = self.client.put(f"/api/conversations/{cid}/match-consent")
+        card = self.card(cid)
+        self.assertTrue(card["consent"]["effective"])
+        self.assertEqual(card["consent"]["my_status"], "granted")
+        self.assertEqual(card["consent"]["peer_status"], "granted")
+        self.assertIsNotNone(card["consent"]["effective_since"])
+        # account-level switch reflected on every conversation and /api/me
+        self.assertIs(self.client.get("/api/me").json()["matching_enabled"], True)
+        r = self.client.put("/api/me/matching-enabled", json={"enabled": False})
         self.assertEqual(r.status_code, 200, r.text)
-        cv = r.json()
-        self.assertEqual(set(cv.keys()), CONSENT_KEYS)
-        self.assertEqual(cv["my_status"], "granted")
-        self.assertEqual(cv["peer_status"], "none")
-        self.assertFalse(cv["effective"])
-        self.assertIsNone(cv["effective_since"])
-        self.assertFalse(cv["frozen"])
+        self.assertEqual(r.json(), {"matching_enabled": False})
+        self.assertIs(self.client.get("/api/me").json()["matching_enabled"], False)
+        card = self.card(cid)
+        self.assertEqual(card["consent"]["my_status"], "revoked")
+        self.assertEqual(card["consent"]["peer_status"], "granted")
+        self.assertTrue(card["consent"]["effective"])  # peer still enabled
+        # peer view
         self.login("gu")
-        r = self.client.put(f"/api/conversations/{cid}/match-consent")
-        cv = r.json()
-        self.assertTrue(cv["effective"])
-        self.assertIsNotNone(cv["effective_since"])
-        self.assertEqual(cv["my_status"], "granted")
-        self.assertEqual(cv["peer_status"], "granted")
-        # idempotent PUT does not move effective_since
-        first_since = cv["effective_since"]
-        r = self.client.put(f"/api/conversations/{cid}/match-consent")
-        self.assertEqual(r.json()["effective_since"], first_since)
-
-        # freeze on lin<->zhou: capture before values / features
+        card_gu = self.card(cid)
+        self.assertEqual(card_gu["consent"]["my_status"], "granted")
+        self.assertEqual(card_gu["consent"]["peer_status"], "revoked")
+        # both off -> no one enabled, conversation skipped
+        self.assertEqual(self.client.put("/api/me/matching-enabled", json={"enabled": False}).status_code, 200)
         self.login("lin")
-        before_card = self.card("c_lin_zhou")
-        before_presence = before_card["dynamics"]["presence"]
-        before_opacity = before_card["dynamics"]["opacity"]
-        exp_before = self.client.get("/api/admin/export").json()
-        features_before = len(exp_before["conversation_daily_features"])
-        self.assertGreater(features_before, 0)
-        zhou_features_before = [
-            f for f in exp_before["conversation_daily_features"] if f["conversation_id"] == "c_lin_zhou"
-        ]
-        self.assertTrue(zhou_features_before)
-
-        r = self.client.delete("/api/conversations/c_lin_zhou/match-consent")
-        self.assertEqual(r.status_code, 200, r.text)
-        cv = r.json()
-        self.assertEqual(cv["my_status"], "revoked")
-        self.assertFalse(cv["effective"])
-        self.assertIsNone(cv["effective_since"])
-        self.assertTrue(cv["frozen"])
-        card = self.card("c_lin_zhou")
-        self.assertEqual(card["dynamics"]["state"], "frozen")
-        self.assertAlmostEqual(card["dynamics"]["presence"], before_presence, places=6)
-        self.assertAlmostEqual(card["dynamics"]["opacity"], before_opacity, places=6)
-        self.assertTrue(card["consent"]["frozen"])
+        card = self.card(cid)
         self.assertFalse(card["consent"]["effective"])
-        # chat still works after revocation
-        r = self.client.post("/api/conversations/c_lin_zhou/messages", json={"body": "撤回同意后仍然可以聊天。"})
-        self.assertEqual(r.status_code, 200, r.text)
-        # repeat DELETE is idempotent (no crash, still frozen)
-        r = self.client.delete("/api/conversations/c_lin_zhou/match-consent")
-        self.assertEqual(r.status_code, 200)
-        self.assertTrue(r.json()["frozen"])
-
-        # settlement: frozen outcome, derivations intact
-        r = self.client.post("/api/admin/settlement", json={})
-        self.assertEqual(r.status_code, 200, r.text)
-        outcomes = {o["conversation_id"]: o for o in r.json()["job"]["outcomes"]}
-        self.assertEqual(outcomes["c_lin_zhou"]["outcome"], "frozen")
-        self.assertTrue(outcomes["c_lin_zhou"]["dynamics_frozen"])
-        self.assertFalse(outcomes["c_lin_zhou"]["dynamics_updated"])
-        exp_after = self.client.get("/api/admin/export").json()
-        zhou_features_after = [
-            f for f in exp_after["conversation_daily_features"] if f["conversation_id"] == "c_lin_zhou"
-        ]
-        self.assertEqual(len(zhou_features_after), len(zhou_features_before))
-        for a, b in zip(zhou_features_before, zhou_features_after):
-            self.assertEqual(a["feature_date"], b["feature_date"])
-            self.assertEqual(a["data_json"], b["data_json"])
-        card = self.card("c_lin_zhou")
-        self.assertEqual(card["dynamics"]["state"], "frozen")
-        self.assertAlmostEqual(card["dynamics"]["presence"], before_presence, places=6)
-
-        # re-consent: effective true, frozen until next settlement; only new messages count
-        time.sleep(1.05)  # make the new granted_at strictly later than the old epoch string
-        r = self.client.put("/api/conversations/c_lin_zhou/match-consent")
-        cv = r.json()
-        self.assertTrue(cv["effective"])
-        self.assertTrue(cv["frozen"])
-        self.assertGreater(cv["effective_since"], first_since)
-        self.assertEqual(self.card("c_lin_zhou")["dynamics"]["state"], "frozen")
-        r = self.client.post("/api/conversations/c_lin_zhou/messages", json={"body": "重新同意之后的新消息。"})
-        self.assertEqual(r.status_code, 200)
+        self.assertIsNone(card["consent"]["effective_since"])
         r = self.client.post("/api/admin/settlement", json={})
         outcomes = {o["conversation_id"]: o for o in r.json()["job"]["outcomes"]}
-        self.assertEqual(outcomes["c_lin_zhou"]["outcome"], "processed")
-        card = self.card("c_lin_zhou")
-        self.assertFalse(card["consent"]["frozen"])
-        self.assertEqual(card["dynamics"]["state"], "active")
-        exp_final = self.client.get("/api/admin/export").json()
-        zhou_features_final = [
-            f for f in exp_final["conversation_daily_features"] if f["conversation_id"] == "c_lin_zhou"
-        ]
-        # no old feature rows were rewritten / removed
-        self.assertEqual(
-            [(f["feature_date"], f["status"]) for f in zhou_features_before],
-            [(f["feature_date"], f["status"]) for f in zhou_features_final][: len(zhou_features_before)],
-        )
+        self.assertEqual(outcomes[cid]["outcome"], "skipped_not_effective")
+        # default on for newly registered users
+        self.logout()
+        r = self.client.post("/api/auth/register", json={"display_name": "新用户", "email": "m-on@example.com", "password": "secret12"})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertIs(self.client.get("/api/me").json()["matching_enabled"], True)
 
-    def test_never_effective_revoke_has_no_dynamics_and_no_freeze(self) -> None:
-        # lin<->lu: lin granted, lu never granted; revoke by lin must not freeze/create dynamics
-        r = self.client.delete("/api/conversations/c_lin_lu/match-consent")
+    def test_one_enabled_updates_own_profile_only_and_both_enabled_dynamics(self) -> None:
+        self.login("lin")
+        r = self.client.post("/api/conversations", json={"target_user_id": "gu"})
+        cid = r.json()["conversation_id"]
+        # gu turns matching off; lin keeps default on
+        self.login("gu")
+        self.assertEqual(self.client.put("/api/me/matching-enabled", json={"enabled": False}).status_code, 200)
+        self.login("lin")
+        self.client.post(f"/api/conversations/{cid}/messages", json={"body": "我喜欢周末去爬山和看展"})
+        self.login("gu")
+        self.client.post(f"/api/conversations/{cid}/messages", json={"body": "我最近在学摄影"})
+        self.login("lin")
+        exp0 = self.client.get("/api/admin/export").json()
+        profiles0 = {p["user_id"]: p["data_json"] for p in exp0["user_profiles"]}
+        dyn0_ids = {d["conversation_id"] for d in exp0["conversation_dynamics"]}
+        today = date.fromisoformat(self.client.get("/api/me").json()["logical_date"])
+        r = self.client.post("/api/admin/time-travel", json={"date": (today + timedelta(days=1)).isoformat()})
         self.assertEqual(r.status_code, 200, r.text)
-        cv = r.json()
-        self.assertEqual(cv["my_status"], "revoked")
-        self.assertEqual(cv["peer_status"], "none")
-        self.assertFalse(cv["effective"])
-        self.assertFalse(cv["frozen"])
-        card = self.card("c_lin_lu")
-        self.assertEqual(card["dynamics"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
-        self.assertFalse(card["consent"]["frozen"])
         r = self.client.post("/api/admin/settlement", json={})
-        outcomes = {o["conversation_id"]: o for o in r.json()["job"]["outcomes"]}
-        self.assertEqual(outcomes["c_lin_lu"]["outcome"], "skipped_not_effective")
-        self.assertFalse(outcomes["c_lin_lu"]["dynamics_frozen"])
+        self.assertEqual(r.status_code, 200, r.text)
+        o = {x["conversation_id"]: x for x in r.json()["job"]["outcomes"]}[cid]
+        self.assertEqual(o["outcome"], "processed")
+        self.assertTrue(o["consent_effective"])
+        self.assertFalse(o["dynamics_updated"])
+        exp1 = self.client.get("/api/admin/export").json()
+        profiles1 = {p["user_id"]: p["data_json"] for p in exp1["user_profiles"]}
+        dyn1_ids = {d["conversation_id"] for d in exp1["conversation_dynamics"]}
+        self.assertNotEqual(profiles0["lin"], profiles1["lin"])
+        self.assertEqual(profiles0["gu"], profiles1["gu"])
+        self.assertEqual(dyn0_ids, dyn1_ids)
+        self.assertNotIn(cid, dyn1_ids)
+        # gu re-enables: off-period messages are backfilled and dynamics are computed
+        self.login("gu")
+        self.assertEqual(self.client.put("/api/me/matching-enabled", json={"enabled": True}).status_code, 200)
+        self.login("lin")
+        r = self.client.post("/api/admin/settlement", json={})
+        o = {x["conversation_id"]: x for x in r.json()["job"]["outcomes"]}[cid]
+        self.assertEqual(o["outcome"], "processed")
+        self.assertTrue(o["dynamics_updated"])
+        exp2 = self.client.get("/api/admin/export").json()
+        profiles2 = {p["user_id"]: p["data_json"] for p in exp2["user_profiles"]}
+        dyn2_ids = {d["conversation_id"] for d in exp2["conversation_dynamics"]}
+        self.assertNotEqual(profiles1["gu"], profiles2["gu"])
+        self.assertIn(cid, dyn2_ids)
+
+    def test_legacy_per_conversation_consent_alias_controls_account_switch(self) -> None:
+        r = self.client.post("/api/conversations", json={"target_user_id": "gu"})
+        cid = r.json()["conversation_id"]
+        r = self.client.delete(f"/api/conversations/{cid}/match-consent")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["my_status"], "revoked")
+        self.assertEqual(r.json()["peer_status"], "granted")
+        self.assertIs(self.client.get("/api/me").json()["matching_enabled"], False)
+        r = self.client.put(f"/api/conversations/{cid}/match-consent")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["my_status"], "granted")
+        self.assertIs(self.client.get("/api/me").json()["matching_enabled"], True)
 
     # -- 6. friends ---------------------------------------------------------
     def test_friend_request_accept_cancel_decline_auto_accept_and_hide_end_409(self) -> None:
@@ -773,6 +753,79 @@ class BackendSelfTest(unittest.TestCase):
         r = self.client.post(f"/api/conversations/{cid}/restore")
         self.assertEqual(r.json(), {"conversation_id": cid, "state": "active", "changed": False})
 
+    def test_end_message_modes_unread_and_edit_while_ended(self) -> None:
+        r = self.client.post("/api/conversations", json={"target_user_id": "gu"})
+        cid = r.json()["conversation_id"]
+        # lin ends with "彻底不接收消息"
+        r = self.client.post(f"/api/conversations/{cid}/end", json={"mode": "closed"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), {"conversation_id": cid, "state": "ended", "changed": True})
+        card = self.card(cid)
+        self.assertEqual(card["state"], "ended")
+        self.assertEqual(card["end_mode"], "closed")
+        self.assertIsNone(card["peer_end_mode"])
+        self.assertIs(card["can_send"], False)
+        self.assertEqual(card["unread"], 0)
+        # gu sees peer closed -> can_send false and POST is rejected
+        self.login("gu")
+        gcard = self.card(cid)
+        self.assertEqual(gcard["state"], "active")
+        self.assertEqual(gcard["peer_end_mode"], "closed")
+        self.assertIs(gcard["can_send"], False)
+        r = self.client.post(f"/api/conversations/{cid}/messages", json={"body": "closed 模式不应发出"})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["error"]["code"], "conversation_closed")
+        # lin cannot send while ended
+        self.login("lin")
+        r = self.client.post(f"/api/conversations/{cid}/messages", json={"body": "自己已结束"})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["error"]["code"], "invalid_state_transition")
+        # lin edits mode while ended -> notify
+        r = self.client.put(f"/api/conversations/{cid}/end-mode", json={"mode": "notify"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json(), {"conversation_id": cid, "end_mode": "notify"})
+        self.assertEqual(self.card(cid)["end_mode"], "notify")
+        # gu can now send and it shows up as unread for lin
+        self.login("gu")
+        self.assertIs(self.card(cid)["can_send"], True)
+        r = self.client.post(f"/api/conversations/{cid}/messages", json={"body": "notify 模式下的新消息"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.login("lin")
+        self.assertEqual(self.card(cid)["unread"], 1)
+        self.assertEqual(self.client.get("/api/me").json()["unread_total"], 1)
+        hist = next(c for c in self.client.get("/api/conversations?scope=history").json()["items"] if c["conversation_id"] == cid)
+        self.assertEqual(hist["unread"], 1)
+        # reading clears unread
+        r = self.client.post(f"/api/conversations/{cid}/read")
+        self.assertEqual(r.json(), {"conversation_id": cid, "unread": 0})
+        self.assertEqual(self.card(cid)["unread"], 0)
+        self.assertEqual(self.client.get("/api/me").json()["unread_total"], 0)
+        # switch back to closed while ended: no unread, peer blocked again
+        self.assertEqual(
+            self.client.put(f"/api/conversations/{cid}/end-mode", json={"mode": "closed"}).status_code,
+            200,
+        )
+        self.assertEqual(self.card(cid)["unread"], 0)
+        self.login("gu")
+        self.assertEqual(
+            self.client.post(f"/api/conversations/{cid}/messages", json={"body": "再次 closed"}).status_code,
+            409,
+        )
+        # restore -> can send again; end-mode editing is only for ended conversations
+        self.login("lin")
+        self.assertEqual(self.client.post(f"/api/conversations/{cid}/restore").status_code, 200)
+        self.assertIs(self.card(cid)["can_send"], True)
+        invalid = self.client.put(f"/api/conversations/{cid}/end-mode", json={"mode": "notify"})
+        self.assertEqual(invalid.status_code, 409)
+        self.assertEqual(invalid.json()["error"]["code"], "invalid_state_transition")
+        r = self.client.post(f"/api/conversations/{cid}/end", json={"mode": "bad"})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.json()["error"]["code"], "validation_error")
+        # legacy no-body end defaults to notify
+        r = self.client.post(f"/api/conversations/{cid}/end")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.card(cid)["end_mode"], "notify")
+
     # -- 8. blocks / reports ------------------------------------------------
     def test_blocks_and_reports_exclude_from_recommendations_without_breaking_chat(self) -> None:
         r = self.client.get("/api/me/blocks")
@@ -914,20 +967,20 @@ class BackendSelfTest(unittest.TestCase):
         self.assertEqual(outcomes["c_lin_zhou"]["outcome"], "processed")
         self.assertEqual(outcomes["c_lin_su"]["outcome"], "processed")
         self.assertEqual(outcomes["c_lin_xu"]["outcome"], "processed")
-        self.assertEqual(outcomes["c_lin_lu"]["outcome"], "skipped_not_effective")
-        self.assertFalse(outcomes["c_lin_lu"]["consent_effective"])
-        self.assertEqual(outcomes["c_lin_lu"]["message_count"], 0)
+        self.assertEqual(outcomes["c_lin_lu"]["outcome"], "processed")
+        self.assertTrue(outcomes["c_lin_lu"]["consent_effective"])
+        self.assertEqual(outcomes["c_lin_lu"]["message_count"], 2)
         counts = initial["counts"]
         self.assertEqual(counts["conversations_total"], 4)
         for key in OUTCOMES:
             self.assertIn(key, counts, f"job.counts top-level missing {key}")
-        self.assertEqual(counts["processed"], 3)
-        self.assertEqual(counts["skipped_not_effective"], 1)
+        self.assertEqual(counts["processed"], 4)
+        self.assertEqual(counts["skipped_not_effective"], 0)
         self.assertEqual(counts["skipped_no_messages"], 0)
         self.assertEqual(counts["frozen"], 0)
         self.assertEqual(counts["failed"], 0)
-        self.assertEqual(counts["outcome_totals"]["processed"], 3)
-        self.assertEqual(counts["outcome_totals"]["skipped_not_effective"], 1)
+        self.assertEqual(counts["outcome_totals"]["processed"], 4)
+        self.assertEqual(counts["outcome_totals"]["skipped_not_effective"], 0)
         self.assertIn("diagnostics", counts)
         job_text = json.dumps(initial, ensure_ascii=False)
         for internal in ("skipped_no_consent", "skipped_revoked", "skipped_friend", '"settled"'):
@@ -1022,7 +1075,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertEqual(state2["logical_date"], date.today().isoformat())
         self.assertEqual(
             {o["outcome"] for o in state2["jobs"][0]["outcomes"]},
-            {"processed", "skipped_not_effective"},
+            {"processed"},
         )
 
     def test_admin_permissions_and_api_errors_and_static_hosting(self) -> None:
@@ -1093,7 +1146,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertTrue(items["c_lin_zhou"]["consent"]["effective"])
         self.assertTrue(items["c_lin_su"]["consent"]["effective"])
         self.assertTrue(items["c_lin_xu"]["consent"]["effective"])
-        self.assertFalse(items["c_lin_lu"]["consent"]["effective"])
+        self.assertTrue(items["c_lin_lu"]["consent"]["effective"])
         self.assertTrue(items["c_lin_zhou"]["consent"]["effective_since"].startswith(
             (date.today() - timedelta(days=8)).isoformat()
         ))
@@ -1109,7 +1162,7 @@ class BackendSelfTest(unittest.TestCase):
         outcomes = {o["conversation_id"]: o for o in state["jobs"][0]["outcomes"]}
         self.assertEqual(outcomes["c_lin_xu"]["outcome"], "processed")
         self.assertTrue(outcomes["c_lin_xu"]["consent_effective"])
-        self.assertEqual(outcomes["c_lin_lu"]["outcome"], "skipped_not_effective")
+        self.assertEqual(outcomes["c_lin_lu"]["outcome"], "processed")
         # admin state dynamics enum is canonical
         for conv in state["conversations"]:
             self.assertIn(conv["dynamics"]["state"], ("default", "active", "frozen", "friend"))

@@ -42,7 +42,8 @@ FORBIDDEN_RAW_TOKENS = (
     "likert_value", "dimension_key", "dimension_label",
 )
 CARD_KEYS = {
-    "conversation_id", "peer", "state", "pinned", "is_friend", "friend_state",
+    "conversation_id", "peer", "state", "end_mode", "peer_end_mode", "can_send", "unread",
+    "pinned", "is_friend", "friend_state",
     "friend_request_id", "consent", "dynamics", "last_message",
 }
 CONSENT_KEYS = {"conversation_id", "my_status", "peer_status", "effective", "effective_since", "frozen"}

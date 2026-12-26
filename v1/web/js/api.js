@@ -90,6 +90,9 @@
     setMatchingPreference: function (statedSimilarity) {
       return request('PUT', '/api/me/matching-preference', { body: { stated_similarity: statedSimilarity } });
     },
+    setMatchingEnabled: function (enabled) {
+      return request('PUT', '/api/me/matching-enabled', { body: { enabled: !!enabled } });
+    },
     getBlocks: function () { return request('GET', '/api/me/blocks'); },
 
     /* questions */
@@ -121,11 +124,20 @@
     cancelFriendRequest: function (conversationId) { return request('POST', '/api/conversations/' + qid(conversationId) + '/friend-request/cancel'); },
     acceptFriendRequest: function (requestId) { return request('POST', '/api/friend-requests/' + qid(requestId) + '/accept'); },
     declineFriendRequest: function (requestId) { return request('POST', '/api/friend-requests/' + qid(requestId) + '/decline'); },
+    unfriend: function (conversationId) { return request('DELETE', '/api/conversations/' + qid(conversationId) + '/friend'); },
 
     /* visibility */
     hideConversation: function (conversationId) { return request('POST', '/api/conversations/' + qid(conversationId) + '/hide'); },
     restoreConversation: function (conversationId) { return request('POST', '/api/conversations/' + qid(conversationId) + '/restore'); },
-    endConversation: function (conversationId) { return request('POST', '/api/conversations/' + qid(conversationId) + '/end'); },
+    endConversation: function (conversationId, mode) {
+      return request('POST', '/api/conversations/' + qid(conversationId) + '/end', mode ? { body: { mode: mode } } : undefined);
+    },
+    setEndMode: function (conversationId, mode) {
+      return request('PUT', '/api/conversations/' + qid(conversationId) + '/end-mode', { body: { mode: mode } });
+    },
+    markRead: function (conversationId) {
+      return request('POST', '/api/conversations/' + qid(conversationId) + '/read');
+    },
 
     /* contacts + safety */
     getContacts: function () { return request('GET', '/api/contacts'); },

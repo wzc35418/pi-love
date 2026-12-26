@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS users (
     is_seed       INTEGER NOT NULL DEFAULT 0,
     avatar_color  TEXT NOT NULL DEFAULT '#7c9cc4',
     tagline       TEXT NOT NULL DEFAULT '',
+    match_enabled INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL
 );
 
@@ -103,6 +104,9 @@ CREATE TABLE IF NOT EXISTS conversation_participants (
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     user_id         TEXT NOT NULL REFERENCES users(id),
     state           TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'hidden', 'ended')),
+    end_mode        TEXT CHECK (end_mode IN ('closed', 'notify')),
+    ended_at        TEXT,
+    last_read_seq   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (conversation_id, user_id)
 );
 
@@ -209,6 +213,22 @@ def ensure_schema(db_path: Optional[Path | str] = None) -> Path:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA_SQL)
+        # Lightweight migration for existing v1 databases: account-level
+        # matching switch defaults to ON (can be turned off by the user).
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "match_enabled" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN match_enabled INTEGER NOT NULL DEFAULT 1")
+        participant_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(conversation_participants)").fetchall()
+        }
+        if "end_mode" not in participant_columns:
+            conn.execute("ALTER TABLE conversation_participants ADD COLUMN end_mode TEXT")
+        if "ended_at" not in participant_columns:
+            conn.execute("ALTER TABLE conversation_participants ADD COLUMN ended_at TEXT")
+        if "last_read_seq" not in participant_columns:
+            conn.execute(
+                "ALTER TABLE conversation_participants ADD COLUMN last_read_seq INTEGER NOT NULL DEFAULT 0"
+            )
         conn.commit()
     finally:
         conn.close()

@@ -360,12 +360,13 @@ def run_startup_smoke() -> dict:
                   and isinstance(lx.get("raw"), dict) and isinstance(lx.get("validation"), dict)
                   and lx["validation"].get("ok") is True and lx.get("persisted") is False,
                   f"status={lx_ok.status_code} eligible={lx.get('eligible')} count={lx.get('message_count')} val={lx.get('validation')} persisted={lx.get('persisted')}")
-            lx_no = client.post("/api/admin/lab/extract", json={"conversation_id": "c_lin_lu", "day": prev_day})
-            lxn = lx_no.json() if lx_no.status_code == 200 else {}
-            check("POST /api/admin/lab/extract (c_lin_lu) -> 200, eligible false, conversation_not_effective, raw null, persisted false",
-                  lx_no.status_code == 200 and lxn.get("eligible") is False and lxn.get("reason") == "conversation_not_effective"
-                  and lxn.get("raw") is None and lxn.get("message_count") == 0 and lxn.get("persisted") is False,
-                  f"status={lx_no.status_code} reason={lxn.get('reason')} raw={type(lxn.get('raw')).__name__} persisted={lxn.get('persisted')}")
+            lu_day = (dt.date.fromisoformat(logical) - dt.timedelta(days=3)).isoformat()
+            lx_lu = client.post("/api/admin/lab/extract", json={"conversation_id": "c_lin_lu", "day": lu_day})
+            lxlu = lx_lu.json() if lx_lu.status_code == 200 else {}
+            check("POST /api/admin/lab/extract (c_lin_lu, T-3) -> 200, default-on eligible, persisted false",
+                  lx_lu.status_code == 200 and lxlu.get("eligible") is True
+                  and lxlu.get("message_count") == 2 and lxlu.get("persisted") is False,
+                  f"status={lx_lu.status_code} reason={lxlu.get('reason')} count={lxlu.get('message_count')} persisted={lxlu.get('persisted')}")
             # non-admin registered account gets 403 admin_required on Lab APIs (and no data leak)
             nc = httpx.Client(base_url=base, timeout=15.0, trust_env=False)
             try:

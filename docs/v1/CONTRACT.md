@@ -32,6 +32,7 @@
 | PUT | `/api/me/relationship-expectation` | `{mode:"open"|"friend_only"|"romance_only"}`；返回 `{mode}` |
 | GET | `/api/me/matching-preference` | 返回 `{stated_similarity, updated_at}` |
 | PUT | `/api/me/matching-preference` | `{stated_similarity: 0..1}`（0=更想相近，0.5=中性，1=更想互补）；越界 422；返回同上 |
+| PUT | `/api/me/matching-enabled` | 账号级匹配开关：`{enabled: true\|false}`；默认开启；返回 `{matching_enabled}` |
 | GET | `/api/me/blocks` | 返回 `[{user_id, display_name, avatar_url, blocked_at}]`（只读；v1 不提供解除屏蔽） |
 
 ### 1.2 `GET /api/me` 响应
@@ -43,11 +44,14 @@
   "profile_summary": {"public_tags": ["音乐", "旅行"], "public_line": "喜欢音乐和旅行，也愿意认真倾听。"},
   "relationship_expectation": "open",
   "matching_preference": {"stated_similarity": 0.5, "updated_at": null},
+  "matching_enabled": true,
+  "unread_total": 0,
   "logical_date": "2026-12-26"
 }
 ```
 
 - 用户未完成问卷时 `profile_summary` 为 `{"public_tags": [], "public_line": ""}`；`onboarding.completed=false`。
+- `unread_total`：本人已结束且选择「未读提醒」的会话中，尚未阅读的对方消息总数；打开该会话并标记已读后减少。
 - **不返回**任何原始答案、维度数值、分数、置信度或 A7/L7。
 
 ## 2. 首轮问卷 / 画像
@@ -117,29 +121,32 @@
 - 已打开会话后，该人从后续推荐中消失（`existing_chats` gate）。推荐列表读取逻辑日期并存于响应 `date`。
 - 关系预期：`relationship_expectation` 为 `open/friend_only/romance_only`；`friend_only` 与 `romance_only` 互相硬冲突（双向）；`open` 永不硬冲突。
 
-## 4. 会话、消息、同意、话题
+## 4. 会话、消息、匹配开关、话题
 
 ### 4.1 端点
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/conversations` | `{target_user_id}` → `{conversation_id, created}`；若互为屏蔽 → 403 `blocked_relationship`；目标不存在 404；自己是 422；已有会话直接返回（created=false）。**不需要同意即可开聊** |
+| POST | `/api/conversations` | `{target_user_id}` → `{conversation_id, created}`；若互为屏蔽 → 403 `blocked_relationship`；目标不存在 404；自己是 422；已有会话直接返回（created=false）。**不需要开启匹配即可开聊** |
 | GET | `/api/conversations?scope=active` | `scope`：`active`（默认，仅本人 state=active）/`history`（本人 hidden + ended）/`all`；返回 `{items:[ConversationCard]}` |
 | GET | `/api/conversations/{id}` | 参与者可读；返回 `ConversationCard`（即使 hidden/ended，用于直接链接） |
 | GET | `/api/conversations/{id}/messages?after_seq=0&limit=200` | 参与者可读；返回 `{messages:[{id,seq,sender_id,body,created_at}], last_seq}`，按 seq 升序；`after_seq` 为已见最大 seq |
 | POST | `/api/conversations/{id}/messages` | `{body, client_message_id?}`；`body` 去首尾空白后 1–2000 字；本人 state=ended → 409 `invalid_state_transition`（请先恢复）；hidden 仍可发送；屏蔽不禁止发送；返回 `{message:{...}}`。服务端 `seq=max+1`，客户端轮询可见 |
-| PUT | `/api/conversations/{id}/match-consent` | 本人设为 granted；返回 `ConsentView` |
-| DELETE | `/api/conversations/{id}/match-consent` | 本人撤回；返回 `ConsentView`；已有 dynamics → 冻结（保留数值，`is_frozen=1`）；不删除已有派生 |
+| PUT | `/api/conversations/{id}/match-consent` | 兼容旧客户端的别名：把当前账号的匹配开关设为开启；返回 `ConsentView` |
+| DELETE | `/api/conversations/{id}/match-consent` | 兼容旧客户端的别名：把当前账号的匹配开关设为关闭；返回 `ConsentView`；不冻结/不删除已有派生 |
 | GET | `/api/conversations/{id}/topics` | 返回 `{topics:[{text}]}`，2–3 条安全话题模板；不读 LLM、不暴露隐私 |
 | POST | `/api/conversations/{id}/friend-request` | 发起/完成好友申请：若对方已有待处理申请 → 自动接受（双方确认）；否则新建 `pending`；已是好友则原样返回。返回 `{friend_state, friend_request_id, is_friend}` |
 | POST | `/api/conversations/{id}/friend-request/cancel` | 撤回本人发出的 pending；返回同上（无 pending 则幂等） |
 | POST | `/api/friend-requests/{id}/accept` | 仅被请求方可接受；成功 → friends；否则 403/404 |
 | POST | `/api/friend-requests/{id}/decline` | 仅被请求方；pending → declined |
-| POST | `/api/conversations/{id}/hide` | 本人 state → hidden；好友会话 → 409 `invalid_state_transition`；不改变对方/同意/动态/消息 |
+| DELETE | `/api/conversations/{id}/friend` | 删除已生效好友（任一参与者可操作，幂等）：删除 `friend_links` 记录，双方从通讯录移除、卡片恢复普通排序/淡化；不改变匹配状态、消息、动态、会话状态；非好友幂等返回 `friend_state=none` |
+| POST | `/api/conversations/{id}/hide` | 本人 state → hidden；好友会话 → 409 `invalid_state_transition`；不改变对方/匹配/动态/消息 |
 | POST | `/api/conversations/{id}/restore` | 本人 state → active；幂等；好友会话幂等 200（不会置 hidden/ended） |
-| POST | `/api/conversations/{id}/end` | 本人 state → ended；好友会话 → 409；不改变对方/同意/动态/消息 |
+| POST | `/api/conversations/{id}/end` | 可选 `{mode:"closed"\|"notify"}`（默认 `notify`）：本人 state → ended；`closed`=结束后对方不能再发送（发送方 409 `conversation_closed`）；`notify`=对方仍可发送，但我方产生未读提醒；好友会话 → 409；不改变对方/匹配/动态/消息 |
+| PUT | `/api/conversations/{id}/end-mode` | 仅当本人 state=ended 可改；`{mode:"closed"\|"notify"}`；重置未读边界；非 ended → 409 `invalid_state_transition` |
+| POST | `/api/conversations/{id}/read` | 标记本人已读（推进 `last_read_seq`）；返回 `{conversation_id, unread:0}` |
 | GET | `/api/contacts` | 好友列表 `[{user_id, display_name, avatar_url, profile_summary, conversation_id}]` |
-| POST | `/api/blocks` | `{target_user_id}` → 立即加入彼此推荐池排除；不通知；不改会话/同意/动态；不禁止发送；v1 不提供解除；返回 `{blocked:true}` |
+| POST | `/api/blocks` | `{target_user_id}` → 立即加入彼此推荐池排除；不通知；不改会话/匹配/动态；不禁止发送；v1 不提供解除；返回 `{blocked:true}` |
 | POST | `/api/reports` | `{target_user_id, conversation_id?, reason_code:"harassment"|"spam"|"fake"|"safety"|"other", reason_text?}`；返回 `{reported:true}`；不影响聊天；我举报过的人不再出现在我的推荐 |
 
 ### 4.2 `ConversationCard`
@@ -149,6 +156,10 @@
   "conversation_id": "c_lin_zhou",
   "peer": {"id":"zhou","display_name":"周屿","avatar_url":"/api/avatars/zhou"},
   "state": "active",
+  "end_mode": null,
+  "peer_end_mode": null,
+  "can_send": true,
+  "unread": 0,
   "pinned": false,
   "is_friend": false,
   "friend_state": "none",
@@ -160,26 +171,31 @@
 ```
 
 - `state` 是**当前用户**的 participant state（`active|hidden|ended`）。
-- `consent.my_status`/`peer_status`：`granted|revoked|none`（从未同意即 `none`）；`effective = 双方 granted`；`effective_since = GREATEST(双方当前 granted_at)`（仅在 effective 时非 null）。`frozen` 只由撤回触发的 dynamics 冻结，block 永不置 frozen。
+- `end_mode`：本人 state=ended 时的结束方式，`closed`（彻底不接收消息）或 `notify`（未读提醒），否则 `null`；`peer_end_mode` 是对方的对应值。`can_send`：本人能否发送（本人 ended 或对方 ended+closed 时为 false）。`unread`：仅本人 ended+notify 时为对方后续未读消息数，其他情况为 0。
+- `consent.my_status`/`peer_status`：直接反映双方账号级匹配开关，`granted`=开启、`revoked`=关闭（默认均为开启，不再出现 `none`）；`effective = 至少一方开启`；`effective_since = 会话创建时间`（开启且可参与时非 null）；`frozen` 仅兼容旧冻结数据，新语义下不再由关闭开关触发。
 - `friend_state`：`none|pending_out|pending_in|friends`；`friend_request_id` 仅在 pending_out/pending_in 时非 null；`is_friend` 等价 `friend_state==friends`；`pinned=is_friend`。
 - `dynamics`：
   - 默认（无 dynamics 行）：`presence=0.50, opacity=1.00, state="default", computed_for_date=null`；
   - 有行且未冻结：`state="active"`（对齐 API `DynamicsState` 枚举 `default|active|frozen|friend`），数值来自最近结算；若最新消息晚于已结算日，展示层可按算法 recency 做即时抬升（不写回存储，重新互动可恢复；下一次结算才正式落库）；
-  - 冻结（撤回）：保留最后数值，`state="frozen"`；
+  - 动态只在**双方都开启**匹配时于结算窗口更新；一方关闭期间保留已有存储值，不更新；好友覆盖优先。
   - 好友：`presence=1.0, opacity=1.0, state="friend"`（即使有 dynamics 行；不写回表）；好友置顶、不淡化；
   - `opacity` 是卡片透明度（越低越淡，有地板 0.20），**只用于会话列表卡片**；聊天气泡永不应用。
 - 排序（`scope=active`）：好友置顶 → `dynamics.presence` 降序（好友按 1.0，默认 0.50）→ 最新消息时间降序（无消息最后）→ `conversation_id` 升序。`scope=history` 按最新消息时间降序、再 id；`scope=all` 同 active 排序但包含全部 state。前端不得自行改变排序。
 - `friend_state` 变更后，card 中 pinned/dynamics 覆盖即时生效（不需要等结算）。
 - **禁止字段**：score、match_score、total_score、confidence、order_key、rank_key、a7、l7、维度键/原始答案。`presentation` 可由前端根据 presence/opacity 显示；不得暴露公式。
 
-### 4.3 同意 / 撤回精确规则（红线的服务端实现）
+### 4.3 匹配开关精确规则（账号级 opt-out）
 
-- 双方 `granted` 才 `effective`；`effective_since = max(双方 granted_at)`。只有 `created_at >= effective_since` 的消息才可进入结算/抽取；同意前的消息保存但**不补算**。
-- 撤回：`status=revoked`；立即停止该会话的抽取/画像/动态更新；已生成的派生（日特征/观测/dynamics/画像）**保留、不删除、不回溯**；dynamics 冻结在最后数值；普通聊天照常可发送；重新同意后 `effective_since` 推进到新的双方 granted 最大值，撤回期间消息不补算；重新同意后下一次结算才解冻/更新 dynamics。
-- 单方同意、从未双方同意不进入匹配/抽取/结算；block **不改变** consent/friendship/visibility/dynamics，也**不影响结算 outcome**（与已冻结的 `docs/prototype/api/contract-notes.md` 9.2/10.3 一致）；block 仅作为推荐池排除与底线 gate 输入。block 不得置 `consent.frozen`。
-- 从未 effective 的撤回没有可冻结 dynamics → `consent.frozen=false`，card 仍为 default。
+- **默认开启、账号级**：不要求双方同意；每个用户有自己的 `match_enabled`（默认 1），可随时通过 `/api/me/matching-enabled` 关闭/开启，影响其所有会话。
+- **一方开启即参与**：只要至少一方开启，会话进入每日结算；系统只把开启者自己的画像更新持久化（关闭者的画像不更新）。会话动态（presence/opacity/排序）**只有双方都开启时才计算/更新**。
+- **关闭期间与重新开启**：关闭期间不更新该用户画像；重新开启后，下一次结算会把窗口 `T-7..T-1` 内关闭期间的消息**补算**进来（不做 per-toggle 的 effective_since 截断）。
+- **派生保留**：关闭/重开都不删除已有日特征、观测、dynamics 或画像证据；普通聊天照常。
+- **双方都关闭**：会话不进入抽取/画像/动态更新，结算 outcome 为 `skipped_not_effective`。
+- block **不改变**匹配开关/好友/可见性/dynamics，也不影响结算 outcome；block 仅作为推荐池排除与底线 gate 输入。
 - 聊天列表的卡片淡化为**动态展示值**，不改变消息气泡；隐藏/结束只影响本人列表可见性，不自动删除会话或消息；只有本人能从历史（`scope=history`）恢复到 active（好友会话不可隐藏/结束）。
-- 好友确认（`friend_links.status='accepted'`）：双方退出彼此推荐池；会话卡片置顶且 presence/opacity 以 1.0 展示、不淡化；**不改变匹配同意**：好友 + 双方 effective 仍参与每日抽取/结算（`processed`/`skipped_no_messages`）；好友会话 `hide/end` 返回 409 `invalid_state_transition`，`restore` 幂等 200。
+- 结束后的消息设置：选择 `closed` 时对方无法继续发送（`409 conversation_closed`），选择 `notify` 时对方可继续发送并给我方累计未读；本人可在已结束会话里通过 `PUT /end-mode` 随时切换，切换时重置未读边界；打开会话并 `POST /read` 后未读清零；恢复为 active 后双方恢复可发送（除非对方仍处于 ended+closed）。
+- 好友确认（`friend_links.status='accepted'`）：双方退出彼此推荐池；会话卡片置顶且 presence/opacity 以 1.0 展示、不淡化；**不改变匹配开关**：好友只要至少一方开启就仍参与每日结算（双方都开启时更新动态）；好友会话 `hide/end` 返回 409 `invalid_state_transition`，`restore` 幂等 200。
+- 删除好友：任一参与者可删除，删除后双方 `friend_state=none`，卡片不再置顶/全亮（按既有 dynamics 正常展示），通讯录互相移除；聊天记录、消息、匹配开关与已有动态均保留，普通聊天照常；之后可重新发起好友申请，隐藏/结束恢复可用。
 
 ## 5. 管理端（v1 演示）
 
@@ -195,12 +211,13 @@
 | GET | `/api/admin/export` | 可选；返回当前核心表 JSON 供验收检查（无密钥） |
 
 - 结算 outcome 必须使用 canonical API 枚举：`processed | skipped_no_messages | skipped_not_effective | frozen | failed`。每条 outcome 字段与算法 `to_api_result` 对齐：`{conversation_id, consent_effective, outcome, message_count, observations_written, dynamics_updated, dynamics_frozen, note}`（可由后端补充中文 `label`，但内部/持久化 code 用 canonical；不要 `skipped_no_consent`/`skipped_revoked`/`skipped_friend` 直接落库）。
-- 结算规则（v1）：
-  - 仅处理 `effective` 会话（好友同样处理）；窗口 `T-7 .. T-1`；只算 `created_at >= effective_since` 的参与者消息；沉默日 A7=0；L7 只在有成功抽取的日期平均；
+- 结算规则（v1，账号级匹配开关）：
+  - 至少一方开启匹配的会话参与结算（好友同样处理）；窗口 `T-7 .. T-1`；窗口内参与者消息均可进入抽取（重新开启会补算关闭期间消息）；沉默日 A7=0；L7 只在有成功抽取的日期平均；
   - 已有成功日特征（`extraction_ok=1`）不覆盖（幂等）；`partial/failed` 可在后续结算重试；成功抽取的观测只追加，不清理；沉默日可不落 feature 行；
-  - `skipped_not_effective`：双方未 effective 且无 dynamics 行；`frozen`：未 effective（撤回）且已有 dynamics 行（保持数值，不更新）；`skipped_no_messages`：effective 但窗口内无可处理消息/无可用观测（可以重算/保留 dynamics，`dynamics_updated` 可为 true）；`processed`：有合格消息被处理；`failed`：单会话异常（v1 不模拟）；
+  - 双方都关闭匹配 → `skipped_not_effective`；窗口内无可处理消息/无可用观测 → `skipped_no_messages`；有合格消息被处理 → `processed`；`failed`：单会话异常（v1 不模拟）；`frozen` 仅作为 legacy/历史 outcome 保留（新开关不触发冻结）。
+  - 画像更新只持久化开启者的 profile；dynamics 仅在双方都开启时持久化，否则该会话 outcome 的 `dynamics_updated=false`。
   - 具体数值计算与 `algo_ref` 对齐（见 `docs/prototype/algorithm/algorithm-spec.md` 与 `v1/engine/`）。
-- 页面需展示"未同意不抽取、撤回后停止更新但已有派生保留"的可视化日志；`/api/admin/state` 中的 dynamics 值只给管理员看，不通过普通 DTO 暴露。
+- 页面需展示"未开启匹配不抽取；关闭后停止更新，重新开启会补算窗口内关闭期间的消息，已有派生保留"的可视化说明；`/api/admin/state` 中的 dynamics 值只给管理员看，不通过普通 DTO 暴露。
 - `POST /api/admin/reset` 会重新 seed 全部演示数据并重跑初始结算；默认 seed 用户数 10（见第 7 节）。
 
 ## 6. 与生产契约的已知偏差（v1 本地验收版）
@@ -220,11 +237,11 @@
 
 | user_id | 名字 | 角色 / 说明 |
 | --- | --- | --- |
-| `lin` | 林夏 | 主演示账号；有高活跃会话、低活跃会话、单方同意会话、好友置顶会话、可推荐候选 |
-| `zhou` | 周屿 | 与林夏高活跃会话，双方 effective |
-| `su` | 苏小满 | 与林夏低活跃/衰减会话，双方 effective |
-| `lu` | 陆澈 | 与林夏单方同意（不生效）的会话 |
-| `xu` | 许青禾 | 与林夏是好友（已接受），双方 effective，卡片置顶 |
+| `lin` | 林夏 | 主演示账号；有高活跃会话、低活跃会话、普通会话、好友置顶会话、可推荐候选 |
+| `zhou` | 周屿 | 与林夏高活跃会话（双方默认开启匹配） |
+| `su` | 苏小满 | 与林夏低活跃/衰减会话（双方默认开启匹配） |
+| `lu` | 陆澈 | 与林夏普通会话（默认开启匹配，参与结算） |
+| `xu` | 许青禾 | 与林夏是好友（已接受），默认开启匹配，卡片置顶 |
 | `gu` | 顾青柠 | 林夏的推荐候选 |
 | `bai` | 白露 | 林夏的推荐候选 |
 | `wen` | 温以宁 | 林夏的推荐候选 |
@@ -232,11 +249,11 @@
 | `chen` | 陈予安 | 林夏的推荐候选 |
 
 - 所有种子用户有头像颜色与首字、有一句公开摘要（由算法公共标签/模板生成）；种子答案用算法 fixtures 与合成答案组合，保证可推荐/有共同点/互补点理由。
-- 演示时间：seed 将 `logical_date` 设为**实际当天**（YYYY-MM-DD）；种子消息/同意时间相对它生成：
-  - `lin↔zhou`：双方 granted 于 day-8 10:00；消息每天 2–4 条，day-6..day-1（尽量多）；初始结算后 presence 高。
-  - `lin↔su`：双方 granted 于 day-8 10:00；仅在 day-5 有 2 条消息；初始结算后 presence 低（展示淡化；不能消失）。
-  - `lin↔lu`：lin granted 于 day-4 09:00；lu 未同意（none）；无 dynamics（default 0.5/1.0）；有少量消息（不进入结算）。
-  - `lin↔xu`：好友（`friend_links.status=accepted`）；双方 granted 于 day-8 10:00；消息 day-3..day-1（少量）；初始结算后好友置顶、presence 展示 1.0。
+- 演示时间：seed 将 `logical_date` 设为**实际当天**（YYYY-MM-DD）；种子消息时间相对它生成；所有种子用户默认开启匹配：
+  - `lin↔zhou`：消息每天 2–4 条，day-6..day-1（尽量多）；初始结算后 presence 高。
+  - `lin↔su`：仅在 day-5 有 2 条消息；初始结算后 presence 低（展示淡化；不能消失）。
+  - `lin↔lu`：day-3 有 2 条消息；初始结算后产生 dynamics（active），不再是 default。
+  - `lin↔xu`：好友（`friend_links.status=accepted`）；消息 day-3..day-1（少量）；初始结算后好友置顶、presence 展示 1.0。
   - 其他用户之间可无会话。
   - 初始 seed 后自动运行一次 `logical_date` 的结算（使用本地确定性抽取），使林夏登录后聊天列表已出现动态差异；`job_runs` 有记录。
 - 建议登录页展示 10 个演示账号（或至少林夏、周屿、苏小满、陆澈、许青禾）；前端顶部显示逻辑日期；管理员页可一键切换逻辑日期 +1 天、运行结算、重置数据。
@@ -244,15 +261,15 @@
 ### 7.2 主验收剧本（人工/自动）
 
 1. 打开 `http://127.0.0.1:8000/` → 演示账号一键登录 **林夏**；进入推荐列表，看到 5 位候选（顾青柠、白露、温以宁、江晚、陈予安）；**页面无任何分数、百分比、原始答案**。
-2. 打开 **顾青柠** 详情 → 显示「可能的共同点 / 可能的互补点」理由（无数字）；点击「开始聊天」→ 进入会话（林夏↔顾青柠），不要求先同意。
-3. 进入聊天页：林夏与顾青柠的同意状态均未开启；林夏打开同意 → `effective` 仍 false（单方），对方状态未同意；发消息、对方（在另一个浏览器/无痕窗口以顾青柠登录）打开同意 → effective true；双方可聊天（1.2s 轮询看到对方消息）。
-4. 顾青柠（或管理端）撤回同意 → 双方聊天照常；会话卡片如果已有 dynamics 则冻结并保留；再次同意后只有新消息进入后续结算。
-5. 林夏的会话列表：周屿高 presence 排在前面；苏小满低 presence 更淡但仍在；许青禾好友置顶、不淡化；陆澈（单方同意）默认 0.5/1.0、未进入匹配；所有卡片排序与透明度符合规则；**聊天气泡不淡化**。
-6. 好友：与任意推荐对象「开始聊天」后发起好友申请；对方登录后接受；联系人出现；会话置顶不淡化；该好友从推荐中移除；隐藏/结束该好友会话应被拒绝（409），恢复幂等。
+2. 打开 **顾青柠** 详情 → 显示「可能的共同点 / 可能的互补点」理由（无数字）；点击「开始聊天」→ 进入会话（林夏↔顾青柠），默认开启匹配，可直接聊。
+3. 进入聊天页：新会话默认双方都开启匹配；可在聊天页或「我的」关闭自己的匹配（账号级，影响所有会话）；关闭方自己的画像不再更新，会话卡片动态仅在双方都开启时计算；普通聊天始终照常（1.2s 轮询）。
+4. 重新开启匹配：下一次结算会补算结算窗口 `T-7..T-1` 内关闭期间的消息；已有画像证据/日特征保留、不删除。
+5. 林夏的会话列表：周屿高 presence 排在前面；苏小满低 presence 更淡但仍在；许青禾好友置顶、不淡化；陆澈为普通 active 动态；所有卡片排序与透明度符合规则；**聊天气泡不淡化**。
+6. 好友：与任意推荐对象「开始聊天」后发起好友申请；对方登录后接受；联系人出现；会话置顶不淡化；该好友从推荐中移除；隐藏/结束该好友会话应被拒绝（409），恢复幂等；删除好友后双方通讯录移除、会话不再置顶、匹配状态与消息保留，可重新加好友。
 7. 林夏→任意会话：隐藏 → 主列表消失 → 历史页出现 → 恢复 → 主列表恢复；结束同理（历史页可恢复）。非好友会话。
 8. 屏蔽某候选：其从推荐列表消失；双方会话仍可打开、历史保留（仍可发消息）；管理/设置页「已屏蔽」只读。
 9. 关系预期：林夏设为 `friend_only`，对方（如某候选）设为 `romance_only`；双方互不推荐（底线冲突），聊天仍可开/正常。
-10. 管理员页：显示逻辑日期；运行结算（重复点击幂等）、`+1 天`、再次结算展示 low-presence 卡片更淡；`重置演示数据` 恢复初始；日志包含四种 outcome 证据（processed / skipped_no_messages / skipped_not_effective / frozen）以及"未同意不抽取"记录。
+10. 管理员页：显示逻辑日期；运行结算（重复点击幂等）、`+1 天`、再次结算展示 low-presence 卡片更淡；`重置演示数据` 恢复初始；日志包含 canonical outcome（processed / skipped_no_messages / skipped_not_effective / frozen / failed）以及"未开启匹配不抽取；关闭后停止更新，重开补算窗口内消息"的说明。
 11. 新用户注册 → 问卷（11 题，可跳过）→ 画像摘要只读 → 推荐 → 开聊；不出现修改画像入口。
 12. 全局检查：页面/接口不出现 `score`/`confidence`/分数/百分比/原始答案；搜索响应中不出现 `a7`/`l7`/`order_key` 等内部字段。
 
@@ -260,7 +277,7 @@
 
 - `python v1/run.py` 可启动；`scripts/verify_v1.py` 启动独立临时端口/临时 DB（或测试内使用 Starlette TestClient）运行 API 流程检查、红线断言、静态前端检查，写入 `docs/v1/verification-report.md`。
 - 后端/算法/前端团队各自的自测命令写在自己的 README / 任务完成消息里；QA 独立验收不得只依赖自测。
-- 红线（必须自动化断言）：无分数/无答案（公开 API 与前端静态文案）、单方同意不生效、撤回不删派生只冻结、重新同意只处理新消息、淡化只在卡片（消息端点/前端不暴露 opacity 对气泡）、底线冲突不可被互补抵消、好友置顶/不淡化/不可 hide-end。
+- 红线（必须自动化断言）：无分数/无答案（公开 API 与前端静态文案）、匹配默认开启且可账号级关闭、关闭方画像不更新、动态仅在双方开启时更新、重开补算窗口内关闭期间消息且不删除已有派生、淡化只在卡片（消息端点/前端不暴露 opacity 对气泡）、底线冲突不可被互补抵消、好友置顶/不淡化/不可 hide-end。
 
 ## 8. 文件与写入边界
 
@@ -331,12 +348,16 @@ def run_day(
       {'id','user_ids':[a,b],'created_at':iso,'is_friend':bool,
        'consents':{'uid': {'status':'granted|revoked|none','granted_at':iso|None,'revoked_at':iso|None}},
        'messages':[{'id','sender_id','created_at':iso,'body':str,'is_question':bool?}],
-       'extractions':{'YYYY-MM-DD': raw_extraction_json}}
+    'extractions':{'YYYY-MM-DD': raw_extraction_json}}
     """
+
+# 注意：v1 运行时对账号级匹配开关做了 backend 侧映射：任意一方开启即向
+# engine 传入 granted 让会话进入结算，关闭者的 profile 结果不持久化，dynamics
+# 仅在双方都开启时持久化。对外语义以 §4.3 为准。
 
 def card_dynamics(dynamics_row: dict | None, *, is_friend: bool, today: date, latest_message_at: datetime | None = None) -> dict:
     """返回卡片 DTO {'presence','opacity','state','computed_for_date'}；state 取 default(无行)/active(有行未冻结)/frozen/friend；
-    好友置顶不淡化；默认 0.5/1.0/default；没有 dynamics 行、未同意、未结算均不得淡化。"""
+好友置顶不淡化；默认 0.5/1.0/default；没有 dynamics 行、双方关闭匹配、未结算均不得淡化。"""
 
 # v1/engine/topics.py
 def suggest_topics(profile_a_data: dict, profile_b_data: dict, recent_messages: Sequence[str]) -> list[str]: ...

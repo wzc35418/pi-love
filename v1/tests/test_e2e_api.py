@@ -90,6 +90,7 @@ class TestApiCore(V1Case):
         self.assertEqual(set(mp.keys()), {"stated_similarity", "updated_at"})
         self.assertEqual(mp["stated_similarity"], 0.5)
         self.assertIsNone(mp["updated_at"])
+        self.assertIs(data.get("matching_enabled"), True)
         logical = data["logical_date"]
         self.assertRegex(logical, r"^\d{4}-\d{2}-\d{2}$")
         self.assertEqual(logical, dt.date.today().isoformat(), "seed logical_date should be today (real date)")
@@ -141,14 +142,15 @@ class TestApiCore(V1Case):
         self.assertGreater(zhou["dynamics"]["presence"], 0.5)
         self.assertLess(su["dynamics"]["opacity"], 1.0, "low-activity su should be faded")
         self.assertGreaterEqual(su["dynamics"]["opacity"], 0.2, "fade floor must hold")
-        # lu single-consent -> default 0.5/1.0/default, no dynamics row
+        # lu: account-level matching defaults ON, so the seeded conversation participates
         self.assertEqual(lu["consent"]["my_status"], "granted")
-        self.assertEqual(lu["consent"]["peer_status"], "none")
-        self.assertIs(lu["consent"]["effective"], False)
-        self.assertIsNone(lu["consent"]["effective_since"])
+        self.assertEqual(lu["consent"]["peer_status"], "granted")
+        self.assertIs(lu["consent"]["effective"], True)
+        self.assertIsInstance(lu["consent"]["effective_since"], str)
         self.assertIs(lu["consent"]["frozen"], False)
-        self.assertEqual(lu["dynamics"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None},
-                         "lu (never effective) must stay default 0.5/1.0/default")
+        self.assertEqual(lu["dynamics"]["state"], "active")
+        self.assertIsInstance(lu["dynamics"]["computed_for_date"], str)
+        self.assertGreater(lu["dynamics"]["presence"], 0.5)
         self.assertFalse(lu["pinned"])
         self.assertEqual(lu["friend_state"], "none")
         self.assertTrue(all(isinstance(it["last_message"], dict) for it in (xu, zhou, su)))
@@ -188,23 +190,23 @@ class TestApiCore(V1Case):
         self.assertEqual(c_zhou["consent"]["statuses"]["zhou"]["status"], "granted")
         self.assertTrue(c_zhou["consent"]["statuses"]["lin"]["granted_at"])
         self.assertIsNone(c_zhou["consent"]["statuses"]["lin"]["revoked_at"])
-        self.assertIs(c_lu["consent"]["effective"], False)
+        self.assertIs(c_lu["consent"]["effective"], True)
         self.assertEqual(c_lu["consent"]["statuses"]["lin"]["status"], "granted")
-        self.assertEqual(c_lu["consent"]["statuses"]["lu"]["status"], "none")
+        self.assertEqual(c_lu["consent"]["statuses"]["lu"]["status"], "granted")
         self.assertEqual(set(c_zhou["dynamics"].keys()) >= {"presence", "opacity", "state", "computed_for_date"}, True)
         self.assertEqual(c_zhou["dynamics"]["state"], "active")
         self.assertEqual(c_su["dynamics"]["state"], "active")
         self.assertLess(c_su["dynamics"]["presence"], c_zhou["dynamics"]["presence"])
         lu_dyn = c_lu.get("dynamics")
-        self.assert_no_row_dynamics(lu_dyn, "admin state lin-lu (never effective)")
-        # export (DB-level evidence): never-effective conversations have no dynamics / feature rows
+        self.assertEqual(lu_dyn["state"], "active")
+        self.assertGreater(lu_dyn["presence"], 0.5)
+        # export (DB-level evidence): all seeded conversations participate (matching defaults ON)
         dyn_ids = self.dynamics_row_ids(c)
         if dyn_ids is not None:
-            self.assertNotIn(c_lu["id"], dyn_ids, "never-effective lin-lu must not have a conversation_dynamics row")
-            self.assertTrue({c_zhou["id"], c_su["id"], c_xu["id"]}.issubset(dyn_ids),
-                            f"settled effective conversations should have dynamics rows: {sorted(dyn_ids)}")
-            self.assertNotIn(c_lu["id"], self.feature_row_ids(c) or set(),
-                             "never-effective lin-lu must not have daily feature rows")
+            self.assertTrue({c_zhou["id"], c_su["id"], c_xu["id"], c_lu["id"]}.issubset(dyn_ids),
+                            f"settled conversations should have dynamics rows: {sorted(dyn_ids)}")
+            self.assertTrue(c_lu["id"] in (self.feature_row_ids(c) or set()),
+                            "lin-lu should have daily feature rows after default-on settlement")
 
         # --- initial seed settlement job
         jobs = self.admin_jobs(c)
@@ -214,22 +216,14 @@ class TestApiCore(V1Case):
         job = seed_jobs[0]
         self.assert_outcomes_canonical(job, "seed initial job")
         om = self.outcomes_map(job)
-        for cid, peer in ((c_zhou["id"], "zhou"), (c_su["id"], "su"), (c_xu["id"], "xu")):
+        for cid, peer in ((c_zhou["id"], "zhou"), (c_su["id"], "su"), (c_xu["id"], "xu"), (c_lu["id"], "lu")):
             self.assertIn(cid, om, f"initial job missing outcome for {peer}")
             self.assertEqual(om[cid]["outcome"], "processed",
                              f"seed {peer} should be processed: {om[cid]}")
             self.assertIs(om[cid]["consent_effective"], True)
             self.assertGreaterEqual(om[cid]["message_count"], 1)
             self.assertIs(om[cid]["dynamics_updated"], True)
-        self.assertIn(c_lu["id"], om, "initial job missing outcome for lu (must show '未同意不抽取')")
-        lu_o = om[c_lu["id"]]
-        self.assertEqual(lu_o["outcome"], "skipped_not_effective", f"lu outcome: {lu_o}")
-        self.assertIs(lu_o["consent_effective"], False)
-        self.assertEqual(lu_o["message_count"], 0)
-        self.assertEqual(lu_o["observations_written"], 0)
-        self.assertIs(lu_o["dynamics_updated"], False)
-        self.assertIs(lu_o["dynamics_frozen"], False)
-        self.assertNotIn("skipped_friend", str(lu_o.get("note", "")))
+        self.assertNotIn("skipped_friend", str(om[c_lu["id"]].get("note", "")))
         self.assertNoForbidden(st, "admin state")
         self.assertNoForbidden(job, "seed job")
 

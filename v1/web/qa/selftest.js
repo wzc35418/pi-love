@@ -71,6 +71,7 @@ async function testApi() {
   await run('set expectation', () => api.setExpectation('friend_only'), 'PUT', '/api/me/relationship-expectation', { mode: 'friend_only' });
   await run('get matching preference', () => api.getMatchingPreference(), 'GET', '/api/me/matching-preference');
   await run('set matching preference', () => api.setMatchingPreference(0.35), 'PUT', '/api/me/matching-preference', { stated_similarity: 0.35 });
+  await run('set matching enabled', () => api.setMatchingEnabled(false), 'PUT', '/api/me/matching-enabled', { enabled: false });
   await run('blocks', () => api.getBlocks(), 'GET', '/api/me/blocks');
   await run('questions', () => api.getQuestions(), 'GET', '/api/questions');
   await run('submit questions', () => api.submitAnswers({ Q01: 7, Q03: 0.8, Q06: ['interests.music'], Q11: '你好' }), 'POST', '/api/questions/answers', { answers: { Q01: 7, Q03: 0.8, Q06: ['interests.music'], Q11: '你好' } });
@@ -93,9 +94,13 @@ async function testApi() {
   await run('friend cancel', () => api.cancelFriendRequest('c_lin_zhou'), 'POST', '/api/conversations/c_lin_zhou/friend-request/cancel');
   await run('friend accept', () => api.acceptFriendRequest('fr_9'), 'POST', '/api/friend-requests/fr_9/accept');
   await run('friend decline', () => api.declineFriendRequest('fr_9'), 'POST', '/api/friend-requests/fr_9/decline');
+  await run('unfriend', () => api.unfriend('c_lin_zhou'), 'DELETE', '/api/conversations/c_lin_zhou/friend');
   await run('hide', () => api.hideConversation('c_lin_zhou'), 'POST', '/api/conversations/c_lin_zhou/hide');
   await run('restore', () => api.restoreConversation('c_lin_zhou'), 'POST', '/api/conversations/c_lin_zhou/restore');
   await run('end', () => api.endConversation('c_lin_zhou'), 'POST', '/api/conversations/c_lin_zhou/end');
+  await run('end with mode', () => api.endConversation('c_lin_zhou', 'closed'), 'POST', '/api/conversations/c_lin_zhou/end', { mode: 'closed' });
+  await run('set end mode', () => api.setEndMode('c_lin_zhou', 'notify'), 'PUT', '/api/conversations/c_lin_zhou/end-mode', { mode: 'notify' });
+  await run('mark read', () => api.markRead('c_lin_zhou'), 'POST', '/api/conversations/c_lin_zhou/read');
   await run('contacts', () => api.getContacts(), 'GET', '/api/contacts');
   await run('block', () => api.blockUser('gu'), 'POST', '/api/blocks', { target_user_id: 'gu' });
   await run('report', () => api.reportUser({ target_user_id: 'gu', conversation_id: 'c_lin_gu', reason_code: 'spam', reason_text: '  广告  ' }), 'POST', '/api/reports', { target_user_id: 'gu', conversation_id: 'c_lin_gu', reason_code: 'spam', reason_text: '  广告  ' });
@@ -206,6 +211,10 @@ function card(over) {
     conversation_id: 'c_lin_zhou',
     peer: { id: 'zhou', display_name: '周屿', avatar_url: '/api/avatars/zhou' },
     state: 'active',
+    end_mode: null,
+    peer_end_mode: null,
+    can_send: true,
+    unread: 0,
     pinned: false,
     is_friend: false,
     friend_state: 'none',
@@ -258,10 +267,10 @@ function escapeTest(V) {
   check(V.cardOpacity(card({ is_friend: true, friend_state: 'friends', dynamics: { opacity: 0.2 } })) === 1, 'friend card opacity is always 1');
   check(V.cardOpacity(card({ dynamics: { opacity: 0.45 } })) === 0.45 && V.cardOpacity(card({ dynamics: { opacity: 0.01 } })) === 0.2 && V.cardOpacity(card({ dynamics: { opacity: 2 } })) === 1, 'cardOpacity clamps to the floor and ceiling');
   check(V.cardOpacity(card({ dynamics: null })) === 1 && V.cardOpacity(null) === 1, 'missing dynamics defaults to full card');
-  const frozenTags = V.cardTags(card({ consent: { my_status: 'granted', peer_status: 'revoked', effective: false, frozen: true } }));
-  check(frozenTags.some((t) => /已撤回/.test(t.text)) && V.cardTags(card({ is_friend: true, friend_state: 'friends' })).some((t) => /好友/.test(t.text)), 'cardTags labels friend and frozen states');
-  check(V.cardSubcopy(card({ is_friend: true, friend_state: 'friends' })).includes('不淡化') && V.cardSubcopy(card({ consent: { my_status: 'granted', peer_status: 'revoked', effective: false, frozen: true } })).includes('聊天照常'), 'cardSubcopy describes friend/frozen card semantics');
-  check(V.cardSubcopy(card({ dynamics: { presence: 0.3, opacity: 0.44, state: 'active' }, consent: { effective: true, frozen: false } })).includes('亮一点'), 'low-presence card subcopy stays gentle');
+  const mixedTags = V.cardTags(card({ consent: { my_status: 'granted', peer_status: 'revoked' } }));
+  check(mixedTags.some((t) => /对方关闭/.test(t.text)) && V.cardTags(card({ is_friend: true, friend_state: 'friends' })).some((t) => /好友/.test(t.text)), 'cardTags labels friend and mixed matching states');
+  check(V.cardSubcopy(card({ is_friend: true, friend_state: 'friends' })).includes('不淡化') && V.cardSubcopy(card({ consent: { my_status: 'revoked', peer_status: 'revoked' } })).includes('关闭了匹配'), 'cardSubcopy describes friend and closed matching semantics');
+  check(V.cardSubcopy(card({ dynamics: { presence: 0.3, opacity: 0.44, state: 'active' }, consent: { my_status: 'granted', peer_status: 'granted' } })).includes('亮一点'), 'low-presence card subcopy stays gentle');
   check(V.stateText('hidden') === '已隐藏' && V.stateText('ended') === '已结束' && V.stateText('active') === '进行中', 'stateText maps visibility');
 }
 
@@ -356,13 +365,13 @@ function testChats(V) {
   const su = card({ conversation_id: 'c_lin_su', peer: { id: 'su', display_name: '苏小满', avatar_url: '/api/avatars/su' }, dynamics: { presence: 0.3, opacity: 0.44, state: 'active' }, consent: { my_status: 'granted', peer_status: 'granted', effective: true, frozen: false }, last_message: { body: '晚安', created_at: '2026-12-25T20:00:00', sender_id: 'su' } });
   const zhou = card({ conversation_id: 'c_lin_zhou', peer: { id: 'zhou', display_name: '周屿', avatar_url: '/api/avatars/zhou' }, dynamics: { presence: 0.78, opacity: 0.82, state: 'active' } });
   const xu = card({ conversation_id: 'c_lin_xu', peer: { id: 'xu', display_name: '许青禾', avatar_url: '/api/avatars/xu' }, is_friend: true, pinned: true, friend_state: 'friends', dynamics: { presence: 1, opacity: 1, state: 'friend' } });
-  const lu = card({ conversation_id: 'c_lin_lu', peer: { id: 'lu', display_name: '陆澈', avatar_url: '/api/avatars/lu' }, dynamics: { presence: 0.5, opacity: 1, state: 'default' }, consent: { my_status: 'granted', peer_status: 'none', effective: false, frozen: false } });
+  const lu = card({ conversation_id: 'c_lin_lu', peer: { id: 'lu', display_name: '陆澈', avatar_url: '/api/avatars/lu' }, dynamics: { presence: 0.5, opacity: 1, state: 'default' }, consent: { my_status: 'granted', peer_status: 'revoked', effective: true, frozen: false } });
   const s = stateWith({ chatList: { data: { items: [xu, zhou, su, lu] }, error: null } });
   const html = V.chats(s);
   check(html.indexOf('许青禾') < html.indexOf('周屿') && html.indexOf('周屿') < html.indexOf('苏小满') && html.indexOf('苏小满') < html.indexOf('陆澈'), 'cards keep the exact order returned by the server (no client re-sorting)');
   check(html.includes('opacity:1.00;') && html.includes('opacity:0.82;') && html.includes('opacity:0.44;'), 'card opacity comes from dynamics.opacity; friend pinned card stays 1.00');
   check(!/opacity:\s*0\.44[^"]*"[^>]*>\s*<[^>]*msg/.test(html) && !html.includes('display:none') && html.includes('href="#/chat/c_lin_su"'), 'faded card remains present and linked (never hidden)');
-  check(html.includes('好友 · 置顶') && html.includes('等对方同意') && html.includes('未进入匹配') === false, 'friend and consent state tags render');
+  check(html.includes('好友 · 置顶') && html.includes('匹配中') && html.includes('你开启 · 对方关闭'), 'friend and matching state tags render');
   check(html.includes('苏小满') && html.includes('晚安') && !html.includes('存在感') && !html.includes('透明度'), 'list shows previews and never exposes dynamics words');
   noForbidden(html, 'chats page');
   check(html.includes('每 2 秒刷新') && html.includes('历史恢复'), 'chats page explains polling and links history');
@@ -374,6 +383,8 @@ function testChats(V) {
   const low = card({ conversation_id: 'c_low', peer: { id: 'x', display_name: '低存在感', avatar_url: '' }, dynamics: { presence: 0.16, opacity: 0.1, state: 'active' } });
   const lowHtml = V.chats(stateWith({ chatList: { data: { items: [low] }, error: null } }));
   check(lowHtml.includes('opacity:0.20;'), 'card opacity never drops below the 0.20 floor');
+  const unreadHtml = V.chats(stateWith({ me: Object.assign({}, ME, { unread_total: 2 }), chatList: { data: { items: [xu, zhou, su, lu] }, error: null } }));
+  check(unreadHtml.includes('2 条未读'), 'chats header shows unread reminder for ended notify conversations');
 }
 
 function testChat(V) {
@@ -396,7 +407,7 @@ function testChat(V) {
   const html = V.chat(s);
   check(html.includes('id="chat-chrome"') && html.includes('id="chat-messages"') && html.includes('id="chat-input"') && html.includes('data-action="send-message"'), 'chat page includes chrome, messages and composer');
   check(html.includes('data-action="use-topic"') && html.includes('最近有哪件小事让你开心？') && html.includes('周末一般怎么过？'), 'topics render as clickable chips');
-  check(html.includes('双方已同意用于匹配') && html.includes('data-action="open-revoke"'), 'effective consent shows active state and revoke control');
+  check(html.includes('双方都已开启') && html.includes('data-action="toggle-matching"'), 'matching panel shows enabled state and toggle control');
   check(html.includes('data-action="friend-request"') && html.includes('data-action="open-hide"') && html.includes('data-action="open-end"') && html.includes('data-action="open-block"') && html.includes('data-action="open-report"'), 'chat exposes consent/friend/hide/end/block/report controls');
   check(!/msg__bubble[^>]*style=/.test(html) && !html.includes('opacity:0.65'), 'chat messages never receive the card opacity');
   check(V.composerHint(card({ state: 'ended' })).includes('恢复后') && V.composerHint(card({ state: 'hidden' })).includes('仍可发送'), 'composer hints explain hidden vs ended');
@@ -411,15 +422,19 @@ function testChat(V) {
   const pendingOut = card({ friend_state: 'pending_out', friend_request_id: 'fr_2' });
   const poutHtml = V.chatChrome(pendingOut, stateWith());
   check(poutHtml.includes('data-action="friend-cancel"') && poutHtml.includes('好友邀请已发出'), 'pending_out offers cancel');
-  const frozen = card({ consent: { my_status: 'granted', peer_status: 'revoked', effective: false, frozen: true } });
-  const frozenHtml = V.chatChrome(frozen, stateWith());
-  check(frozenHtml.includes('已撤回') && /已有画像证据保留|已经生成的画像证据保留/.test(frozenHtml) && frozenHtml.includes('普通聊天照常'), 'revoked consent explains freeze and retained derived data');
+  const mixed = card({ consent: { my_status: 'granted', peer_status: 'revoked', effective: true, frozen: false } });
+  const mixedHtml = V.chatChrome(mixed, stateWith());
+  check(mixedHtml.includes('对方已关闭') && /会话卡片动态需要双方都开启/.test(mixedHtml) && /补算/.test(mixedHtml), 'mixed matching state explains own-only update and both-on dynamics');
   const hidden = card({ state: 'hidden' });
   const hiddenHtml = V.chat(stateWith({ chat: { card: hidden, messages: [], topics: [] } }));
   check(hiddenHtml.includes('data-action="restore-conv"') && !/id="chat-input"[^>]*disabled/.test(hiddenHtml) && hiddenHtml.includes('仍可发送'), 'hidden chat can still send and offers restore');
-  const ended = card({ state: 'ended' });
+  const ended = card({ state: 'ended', end_mode: 'notify', can_send: false });
   const endedHtml = V.chat(stateWith({ chat: { card: ended, messages: [], topics: [] } }));
   check(endedHtml.includes('data-action="restore-conv"') && /id="chat-input"[^>]*disabled/.test(endedHtml) && /data-action="send-message"[^>]*disabled/.test(endedHtml), 'ended chat disables the composer and offers restore');
+  check(endedHtml.includes('id="end-mode-panel"') && endedHtml.includes('data-action="set-end-mode" data-mode="closed"') && endedHtml.includes('data-action="set-end-mode" data-mode="notify"') && endedHtml.includes('当前：对方发消息时给未读提醒'), 'ended chat lets the owner edit the end-mode setting');
+  const peerClosed = card({ state: 'active', can_send: false, peer_end_mode: 'closed' });
+  const peerClosedHtml = V.chat(stateWith({ chat: { card: peerClosed, messages: [], topics: [] } }));
+  check(/id="chat-input"[^>]*disabled/.test(peerClosedHtml) && /data-action="send-message"[^>]*disabled/.test(peerClosedHtml) && peerClosedHtml.includes('彻底不接收'), 'peer-closed conversation disables the composer with a reason');
   noForbidden(html + friendHtml + hiddenHtml + endedHtml, 'chat pages');
 }
 
@@ -431,9 +446,10 @@ function testOtherPages(V) {
   check(V.contacts(stateWith({ contacts: { data: [], error: null } })).includes('还没有好友'), 'empty contacts state exists');
   noForbidden(cHtml, 'contacts page');
 
-  const hist = stateWith({ history: { data: { items: [card({ state: 'hidden', conversation_id: 'c_h', peer: { id: 'lu', display_name: '陆澈', avatar_url: '/api/avatars/lu' } }), card({ state: 'ended', conversation_id: 'c_e', peer: { id: 'gu', display_name: '顾青柠', avatar_url: '/api/avatars/gu' } })] }, error: null } });
+const hist = stateWith({ history: { data: { items: [card({ state: 'hidden', conversation_id: 'c_h', peer: { id: 'lu', display_name: '陆澈', avatar_url: '/api/avatars/lu' } }), card({ state: 'ended', end_mode: 'notify', can_send: false, unread: 2, conversation_id: 'c_e', peer: { id: 'gu', display_name: '顾青柠', avatar_url: '/api/avatars/gu' } })] }, error: null } });
   const hHtml = V.history(hist);
-  check(hHtml.includes('已隐藏') && hHtml.includes('已结束') && (hHtml.match(/data-action="restore-conv"/g) || []).length === 2 && hHtml.includes('data-conv-id="c_h"'), 'history lists hidden/ended cards with restore controls');
+check(hHtml.includes('已隐藏') && hHtml.includes('已结束') && (hHtml.match(/data-action="restore-conv"/g) || []).length === 2 && hHtml.includes('data-conv-id="c_h"'), 'history lists hidden/ended cards with restore controls');
+check(hHtml.includes('2 条未读'), 'history cards show unread counts for ended notify conversations');
   check(!hHtml.includes('style="opacity'), 'history cards stay readable (no card fade on the restore screen)');
   check(V.history(stateWith({ history: { data: { items: [] }, error: null } })).includes('历史里还没有对话'), 'empty history state exists');
   noForbidden(hHtml, 'history page');
@@ -483,7 +499,7 @@ function testAdmin(V) {
     conversations: [
       {
         id: 'c_lin_lu', users: ['lin', 'lu'], states: { lin: 'active', lu: 'active' },
-        consent: { conversation_id: 'c_lin_lu', effective: false, effective_since: null, frozen: false, statuses: { lin: { status: 'granted', granted_at: '2026-12-22T09:00:00' }, lu: { status: 'none', granted_at: null } } },
+        consent: { conversation_id: 'c_lin_lu', effective: true, effective_since: '2026-12-22T08:30:00', frozen: false, statuses: { lin: { status: 'granted', granted_at: '2026-12-22T08:30:00' }, lu: { status: 'revoked', granted_at: null } } },
         dynamics: { presence: 0.5, opacity: 1, state: 'default', computed_for_date: null }, friend_state: 'none'
       },
       {
@@ -497,10 +513,10 @@ function testAdmin(V) {
   const s = stateWith({ admin: { data, error: null, busy: false } });
   const html = V.admin(s);
   check(html.includes('逻辑日期') && html.includes('2026-12-26') && html.includes('admin-stat__value">2026-12-26'), 'admin page shows the logical date');
-  check(html.includes('未同意不抽取；撤回后停止更新，但已有派生保留'), 'admin page foregrounds the redline statement');
+  check(html.includes('未开启匹配不抽取；关闭后停止更新，重新开启会补算窗口内关闭期间的消息，已有派生保留'), 'admin page foregrounds the matching statement');
   check(['processed', 'skipped_no_messages', 'skipped_not_effective', 'frozen', 'failed'].every((k) => html.includes(V.outcomeLabel(k))), 'admin job log labels all five canonical outcomes');
-  check(html.includes('已处理 <b>1</b>') && html.includes('无新消息 · 跳过 <b>1</b>') && html.includes('未双方同意 · 不抽取 <b>1</b>') && html.includes('已撤回 · 冻结 <b>1</b>') && html.includes('处理失败 <b>1</b>'), 'job counts render for all five canonical outcomes');
-  check(html.includes('有效同意：是') && html.includes('消息数：5') && html.includes('观察写入：2') && html.includes('动态冻结：是'), 'outcome facts render per conversation');
+  check(html.includes('已处理 <b>1</b>') && html.includes('无新消息 · 跳过 <b>1</b>') && html.includes('未开启匹配 · 不抽取 <b>1</b>') && html.includes('冻结 · 不更新 <b>1</b>') && html.includes('处理失败 <b>1</b>'), 'job counts render for all five canonical outcomes');
+  check(html.includes('参与匹配：是') && html.includes('消息数：5') && html.includes('观察写入：2') && html.includes('动态冻结：是'), 'outcome facts render per conversation');
   check(html.includes('林夏 ↔ 周屿') && html.includes('c_lin_zhou'), 'outcome rows resolve participant names');
   check(!html.includes('script>bad') && !html.includes('bad</'), 'free-form job notes are not rendered (keeps admin UI free of internal wording)');
   noForbidden(html, 'admin page');
@@ -512,7 +528,7 @@ function testAdmin(V) {
   const nestedCounts = V.countsFor(nestedJob);
   check(nestedCounts.find((c) => c.key === 'processed').value === 3 && nestedCounts.find((c) => c.key === 'skipped_not_effective').value === 1 && nestedCounts.find((c) => c.key === 'frozen').value === 0, 'countsFor reads backend counts.outcome_totals');
   const nestedHtml = V.adminJob(nestedJob, { logical_date: '2026-12-26' }, {});
-  check(nestedHtml.includes('已处理 <b>3</b>') && nestedHtml.includes('未双方同意 · 不抽取 <b>1</b>') && nestedHtml.includes('已撤回 · 冻结 <b>0</b>'), 'backend-shaped counts render into the job log');
+  check(nestedHtml.includes('已处理 <b>3</b>') && nestedHtml.includes('未开启匹配 · 不抽取 <b>1</b>') && nestedHtml.includes('冻结 · 不更新 <b>0</b>'), 'backend-shaped counts render into the job log');
   const otherTotals = V.countsFor({ counts: { processed: 5, outcome_totals: { skipped_no_messages: 2 } } });
   check(otherTotals.find((c) => c.key === 'skipped_no_messages').value === 2 && otherTotals.find((c) => c.key === 'processed').value === 5, 'countsFor prefers outcome_totals and falls back to top-level counts for missing keys');
   const denied = V.adminDenied(stateWith({ me: Object.assign({}, ME, { user: { id: 'new', display_name: '新用户', is_admin: false } }) }));
@@ -538,6 +554,8 @@ function testModals(V) {
     const html = V.modal(stateWith({ ui: { modal: { type, name: '周屿' }, routeError: null, chatDraft: '' } }));
     check(html.includes(title) && html.includes('data-action="' + action + '"') && html.includes(needle) && html.includes('data-action="close-modal"'), 'modal ' + type + ' renders confirm, copy and close');
   });
+  const endModalHtml = V.modal(stateWith({ ui: { modal: { type: 'end', name: '周屿' }, routeError: null, chatDraft: '' } }));
+  check(endModalHtml.includes('data-action="confirm-end" data-mode="closed"') && endModalHtml.includes('data-action="confirm-end" data-mode="notify"') && endModalHtml.includes('彻底不接收消息') && endModalHtml.includes('未读提醒'), 'end modal offers both post-end message modes');
   const blockHtml = V.modal(stateWith({ ui: { modal: { type: 'block', name: '<b>坏</b>', userId: 'gu', from: 'detail' }, routeError: null, chatDraft: '' } }));
   check(blockHtml.includes('屏蔽') && blockHtml.includes('对方不会收到通知') && blockHtml.includes('data-action="confirm-block"') && blockHtml.includes('data-user-id="gu"') && blockHtml.includes('data-from="detail"') && !blockHtml.includes('<b>坏</b>'), 'block modal confirms consequences and escapes the name');
   const reportHtml = V.modal(stateWith({ ui: { modal: { type: 'report', name: '顾青柠', userId: 'gu', from: 'chat', convId: 'c_lin_gu' }, routeError: null, chatDraft: '' } }));
@@ -605,7 +623,7 @@ function testStatic(V) {
   check(src.views.includes('data-action="use-topic"') && src.views.includes('topics'), 'chat page wires topics');
   check(src.views.includes('data-action="confirm-block"') && src.views.includes('data-action="confirm-report"') && src.views.includes('data-action="open-hide"') && src.views.includes('data-action="open-end"'), 'safety + visibility modals wired');
   check(src.views.includes('data-action="admin-settle"') && src.views.includes('data-action="admin-time-travel"') && src.views.includes('data-action="open-admin-reset"'), 'admin actions wired');
-  check(src.views.includes('未同意不抽取') && src.views.includes('已有派生保留'), 'admin copy states the retention redline');
+  check(src.views.includes('未开启匹配不抽取') && src.views.includes('已有派生保留'), 'admin copy states the retention rule');
   check(/outcome-chip--processed/.test(src.css) && src.views.includes('skipped_no_messages') && src.views.includes('skipped_not_effective') && src.views.includes('frozen') && src.views.includes('failed'), 'canonical outcomes have labels and styles');
   check(!/skipped_no_consent|skipped_revoked|skipped_friend|match_score|order_key/.test(src.views + src.app + src.api + src.css), 'no legacy/forbidden outcome or ranking fields in frontend');
 }
@@ -927,7 +945,7 @@ async function testLab(V) {
   check(prh.includes('min_conf_short') && prh.includes('0.6') && prh.includes('lambda_c') && prh.includes('w_a7') && prh.includes('opacity_floor'), 'params renders meta.config key/value table');
   check(prh.includes('values.family') && prh.includes('家庭与亲情') && prh.includes('traits.warmth') && prh.includes('显示 3 / 3') && prh.includes('explainable') && prh.includes('complement'), 'params renders dimensions registry with explainable/complement');
   check(prh.includes('friend') && prh.includes('已是好友') && prh.includes('cooldown') && prh.includes('曝光冷却'), 'params renders gate_reason_labels');
-  check(prh.includes('processed') && prh.includes('已处理') && prh.includes('skipped_not_effective') && prh.includes('未双方同意 · 不抽取') && prh.includes('frozen') && prh.includes('已撤回 · 冻结'), 'params renders canonical outcome values + labels');
+  check(prh.includes('processed') && prh.includes('已处理') && prh.includes('skipped_not_effective') && prh.includes('未开启匹配 · 不抽取') && prh.includes('frozen') && prh.includes('冻结 · 不更新'), 'params renders canonical outcome values + labels');
   const prhFiltered = L.renderParams(makeLabState(L, { section: 'params', params: { family: 'values' } }));
   check(prhFiltered.includes('values.family') && !prhFiltered.includes('interests.music') && /显示 1 \/ 3/.test(prhFiltered), 'params family filter narrows dimensions');
   const evilMeta = JSON.parse(JSON.stringify(LAB_META)); evilMeta.config.odd = '<img src=x onerror=1>'; evilMeta.gate_reason_labels['<b>x</b>'] = '<script>bad</script>'; evilMeta.dimensions[0].label = '<i>L</i>';

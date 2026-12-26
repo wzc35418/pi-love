@@ -49,6 +49,20 @@ def get_user(conn: sqlite3.Connection, user_id: str) -> Optional[sqlite3.Row]:
     return conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
 
 
+def matching_enabled(conn: sqlite3.Connection, user_id: str) -> bool:
+    """Account-level matching switch (default ON, user can turn it off)."""
+    row = conn.execute("SELECT match_enabled FROM users WHERE id = ?", (user_id,)).fetchone()
+    return bool(row["match_enabled"]) if row is not None else False
+
+
+def set_matching_enabled(conn: sqlite3.Connection, user_id: str, enabled: bool) -> bool:
+    conn.execute(
+        "UPDATE users SET match_enabled = ? WHERE id = ?",
+        (1 if enabled else 0, user_id),
+    )
+    return bool(enabled)
+
+
 def user_public(user: sqlite3.Row) -> dict:
     return {
         "id": user["id"],
@@ -129,11 +143,15 @@ def is_participant(conn: sqlite3.Connection, conversation_id: str, user_id: str)
 
 
 def participant_state(conn: sqlite3.Connection, conversation_id: str, user_id: str) -> Optional[str]:
-    row = conn.execute(
-        "SELECT state FROM conversation_participants WHERE conversation_id = ? AND user_id = ?",
+    row = participant_row(conn, conversation_id, user_id)
+    return row["state"] if row is not None else None
+
+
+def participant_row(conn: sqlite3.Connection, conversation_id: str, user_id: str) -> Optional[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM conversation_participants WHERE conversation_id = ? AND user_id = ?",
         (conversation_id, user_id),
     ).fetchone()
-    return row["state"] if row is not None else None
 
 
 def peer_of(conv: sqlite3.Row, viewer_id: str) -> str:
@@ -149,37 +167,34 @@ def find_conversation_between(conn: sqlite3.Connection, user_a: str, user_b: str
 
 
 def consent_status(conn: sqlite3.Connection, conversation_id: str, users: list[str]) -> dict:
-    rows = {
-        r["user_id"]: r
-        for r in conn.execute(
-            "SELECT * FROM match_consents WHERE conversation_id = ?", (conversation_id,)
-        ).fetchall()
-    }
+    """Matching status derived from each participant's global switch.
+
+    Matching is opt-out per account: by default every user is enabled. A
+    conversation participates for whichever participant has the switch ON
+    (``effective`` = at least one enabled); conversation dynamics are only
+    updated when both participants are enabled.
+    """
+    conv = get_conversation(conn, conversation_id)
+    created_at = conv["created_at"] if conv is not None else None
+    enabled = {uid: matching_enabled(conn, uid) for uid in users}
     statuses: dict[str, str] = {}
     details: dict[str, dict] = {}
     for uid in users:
-        row = rows.get(uid)
-        if row is None:
-            statuses[uid] = "none"
-            details[uid] = {"status": "none", "granted_at": None, "revoked_at": None}
-        else:
-            statuses[uid] = row["status"]
-            details[uid] = {
-                "status": row["status"],
-                "granted_at": row["granted_at"],
-                "revoked_at": row["revoked_at"],
-            }
-    effective = len(users) == 2 and all(statuses.get(u) == "granted" for u in users)
-    effective_since = None
-    if effective:
-        grants = [rows[u]["granted_at"] for u in users if u in rows]
-        if len(grants) == 2 and all(g is not None for g in grants):
-            effective_since = max(grants)
+        on = bool(enabled[uid])
+        statuses[uid] = "granted" if on else "revoked"
+        details[uid] = {
+            "status": statuses[uid],
+            "granted_at": created_at if on else None,
+            "revoked_at": None,
+        }
+    any_enabled = any(enabled.values())
+    both_enabled = len(users) == 2 and all(enabled.values())
     return {
         "statuses": statuses,
         "details": details,
-        "effective": bool(effective),
-        "effective_since": effective_since,
+        "effective": bool(any_enabled),
+        "both_enabled": bool(both_enabled),
+        "effective_since": created_at if any_enabled else None,
     }
 
 
@@ -241,7 +256,24 @@ def build_card(conn: sqlite3.Connection, conv: sqlite3.Row, viewer_id: str) -> d
     users = conversation_users(conv)
     peer_id = peer_of(conv, viewer_id)
     peer_user = get_user(conn, peer_id)
-    state = participant_state(conn, cid, viewer_id) or "active"
+    me_row = participant_row(conn, cid, viewer_id)
+    peer_row = participant_row(conn, cid, peer_id)
+    state = (me_row["state"] if me_row is not None else None) or "active"
+    peer_state = (peer_row["state"] if peer_row is not None else None) or "active"
+    my_end_mode = me_row["end_mode"] if (me_row is not None and state == "ended") else None
+    peer_end_mode = peer_row["end_mode"] if (peer_row is not None and peer_state == "ended") else None
+    can_send = state != "ended" and not (
+        peer_state == "ended" and peer_end_mode == "closed"
+    )
+    unread = 0
+    if state == "ended" and my_end_mode == "notify" and me_row is not None:
+        last_read = int(me_row["last_read_seq"] or 0)
+        unread = int(
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND seq > ? AND sender_id != ?",
+                (cid, last_read, viewer_id),
+            ).fetchone()["n"]
+        )
     fstate, frid = friend_state_for(conn, cid, viewer_id)
     is_friend = fstate == "friends"
     cs = consent_status(conn, cid, users)
@@ -276,6 +308,10 @@ def build_card(conn: sqlite3.Connection, conv: sqlite3.Row, viewer_id: str) -> d
             "avatar_url": avatar_url(peer_id),
         },
         "state": state,
+        "end_mode": my_end_mode,
+        "peer_end_mode": peer_end_mode,
+        "can_send": bool(can_send),
+        "unread": unread,
         "pinned": bool(is_friend),
         "is_friend": bool(is_friend),
         "friend_state": fstate,
@@ -284,6 +320,25 @@ def build_card(conn: sqlite3.Connection, conv: sqlite3.Row, viewer_id: str) -> d
         "dynamics": dynamics,
         "last_message": last_message,
     }
+
+
+def unread_total(conn: sqlite3.Connection, user_id: str) -> int:
+    """Total unread messages across the user's ended conversations in notify mode."""
+    rows = conn.execute(
+        "SELECT conversation_id, last_read_seq FROM conversation_participants "
+        "WHERE user_id = ? AND state = 'ended' AND end_mode = 'notify'",
+        (user_id,),
+    ).fetchall()
+    total = 0
+    for row in rows:
+        last_read = int(row["last_read_seq"] or 0)
+        total += int(
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND seq > ? AND sender_id != ?",
+                (row["conversation_id"], last_read, user_id),
+            ).fetchone()["n"]
+        )
+    return total
 
 
 def _message_ts(card: dict) -> float:
@@ -681,10 +736,13 @@ def run_settlement(conn: sqlite3.Connection, day: date, trigger_source: str = "a
 
     conv_rows = conn.execute("SELECT * FROM conversations ORDER BY id").fetchall()
     conv_inputs: list[dict] = []
+    both_enabled_by_conv: dict[str, bool] = {}
     for conv in conv_rows:
         cid = conv["id"]
         users = conversation_users(conv)
-        cs = consent_status(conn, cid, users)
+        enabled_users = [u for u in users if matching_enabled(conn, u)]
+        any_enabled = bool(enabled_users)
+        both_enabled_by_conv[cid] = len(enabled_users) == 2
         link = friend_link_row(conn, cid)
         is_friend = bool(link is not None and link["status"] == "accepted")
         msgs = _conv_messages_for_engine(conn, cid)
@@ -695,9 +753,11 @@ def run_settlement(conn: sqlite3.Connection, day: date, trigger_source: str = "a
             "is_friend": is_friend,
             "consents": {
                 uid: {
-                    "status": cs["details"][uid]["status"],
-                    "granted_at": cs["details"][uid]["granted_at"],
-                    "revoked_at": cs["details"][uid]["revoked_at"],
+                    # Any enabled participant makes the conversation eligible;
+                    # disabled participants' profile updates are discarded below.
+                    "status": "granted" if any_enabled else "none",
+                    "granted_at": conv["created_at"] if any_enabled else None,
+                    "revoked_at": None,
                 }
                 for uid in users
             },
@@ -706,9 +766,11 @@ def run_settlement(conn: sqlite3.Connection, day: date, trigger_source: str = "a
         }
         conv_inputs.append(conv_input)
 
-        if not (cs["effective"] and cs["effective_since"]):
+        if not any_enabled:
             continue
-        since = cs["effective_since"]
+        # Re-enabling matching backfills the whole settlement window, so the
+        # message cutoff is the conversation creation time (no toggle cutoff).
+        since = conv["created_at"]
         for d in _window_days(day):
             dstr = d.isoformat()
             eligible = [
@@ -749,11 +811,19 @@ def run_settlement(conn: sqlite3.Connection, day: date, trigger_source: str = "a
 
     raw_outcomes = result.get("settlements") or []
     outcomes = [_normalize_outcome(s) for s in raw_outcomes if isinstance(s, dict)]
+    for item in outcomes:
+        # Dynamics are only updated when both participants have matching on.
+        if not both_enabled_by_conv.get(str(item.get("conversation_id"))):
+            item["dynamics_updated"] = False
     counts = _build_counts(outcomes, result.get("counts") or {})
 
     with conn:
         for uid, pdata in (result.get("profiles") or {}).items():
-            if uid in profiles and isinstance(pdata, dict):
+            if (
+                uid in profiles
+                and isinstance(pdata, dict)
+                and matching_enabled(conn, uid)
+            ):
                 conn.execute(
                     "UPDATE user_profiles SET data_json = ?, updated_at = ? WHERE user_id = ?",
                     (db.json_dump(pdata), now_iso, uid),
@@ -762,7 +832,10 @@ def run_settlement(conn: sqlite3.Connection, day: date, trigger_source: str = "a
             if isinstance(feature, dict):
                 _upsert_feature(conn, feature)
         for dyn in result.get("dynamics") or []:
-            if isinstance(dyn, dict):
+            if (
+                isinstance(dyn, dict)
+                and both_enabled_by_conv.get(str(dyn.get("conversation_id")))
+            ):
                 _upsert_dynamics(conn, dyn, now_iso)
         job_id = db.new_id("job")
         stats = {"outcomes": outcomes, "counts": counts}
@@ -791,6 +864,7 @@ def admin_state(conn: sqlite3.Connection) -> dict:
                 "email": row["email"],
                 "is_admin": bool(row["is_admin"]),
                 "is_seed": bool(row["is_seed"]),
+                "matching_enabled": bool(row["match_enabled"]),
                 "avatar_url": avatar_url(row["id"]),
             }
         )
@@ -858,7 +932,7 @@ def admin_export(conn: sqlite3.Connection) -> dict:
         "logical_date": db.logical_date_str(conn),
         "seeded_at": db.get_setting(conn, "seeded_at"),
         "users": rows(
-            "SELECT id, display_name, email, is_admin, is_seed, avatar_color, tagline, created_at FROM users ORDER BY rowid ASC"
+            "SELECT id, display_name, email, is_admin, is_seed, match_enabled, avatar_color, tagline, created_at FROM users ORDER BY rowid ASC"
         ),
         "user_profiles": parsed_rows("SELECT user_id, data_json, updated_at FROM user_profiles ORDER BY rowid ASC", "data_json"),
         "user_expectations": rows("SELECT * FROM user_expectations"),

@@ -137,6 +137,7 @@ def lab_users(conn: sqlite3.Connection) -> dict:
                 "profile_confidence": pconf,
                 "relationship_expectation": services.get_expectation(conn, uid),
                 "matching_preference": services.get_matching_preference(conn, uid),
+                "matching_enabled": services.matching_enabled(conn, uid),
             }
         )
     return {"users": items}
@@ -176,6 +177,7 @@ def lab_profile(conn: sqlite3.Connection, user_id: str) -> dict:
             "email": user["email"],
             "is_admin": bool(user["is_admin"]),
             "is_seed": bool(user["is_seed"]),
+            "matching_enabled": services.matching_enabled(conn, user_id),
         },
         "onboarding": onboarding,
         "answers": answers,

@@ -226,7 +226,7 @@ class LabSelfTest(unittest.TestCase):
                 "id", "display_name", "email", "is_admin", "is_seed",
                 "onboarding_completed", "answered_count", "total", "profile_entries",
                 "profile_coverage", "profile_confidence", "relationship_expectation",
-                "matching_preference",
+                "matching_preference", "matching_enabled",
             },
         )
         self.assertEqual(lin["email"], "lin@demo.pilove.local")
@@ -305,7 +305,7 @@ class LabSelfTest(unittest.TestCase):
                 "relationship_expectation", "matching_preference", "settled_days",
             },
         )
-        self.assertEqual(set(p["user"].keys()), {"id", "display_name", "email", "is_admin", "is_seed"})
+        self.assertEqual(set(p["user"].keys()), {"id", "display_name", "email", "is_admin", "is_seed", "matching_enabled"})
         self.assertEqual(p["user"]["id"], "lin")
         self.assertEqual(p["user"]["email"], "lin@demo.pilove.local")
         self.assertTrue(p["user"]["is_admin"])
@@ -566,12 +566,11 @@ class LabSelfTest(unittest.TestCase):
         self.assertEqual(zhou["dynamics_state"], "active")
         self.assertEqual(zhou["computed_for_date"], today_iso)
         lu = by_id["c_lin_lu"]
-        self.assertFalse(lu["consent_effective"])
-        self.assertFalse(lu["has_dynamics"])
-        self.assertEqual(lu["dynamics_state"], "default")
-        self.assertEqual(lu["presence"], 0.5)
-        self.assertEqual(lu["opacity"], 1.0)
-        self.assertIsNone(lu["computed_for_date"])
+        self.assertTrue(lu["consent_effective"])
+        self.assertTrue(lu["has_dynamics"])
+        self.assertEqual(lu["dynamics_state"], "active")
+        self.assertGreater(lu["presence"], 0.5)
+        self.assertEqual(lu["computed_for_date"], today_iso)
         xu = by_id["c_lin_xu"]
         self.assertTrue(xu["is_friend"])
         self.assertEqual(xu["friend_state"], "friends")
@@ -655,26 +654,24 @@ class LabSelfTest(unittest.TestCase):
             self.assertTrue(m["eligible"], f"zhou messages in window/after effective_since should be eligible: {m}")
         self.assertEqual(sum(1 for m in msgs if m["eligible"]), 21)
 
-        # detail: lu (single consent, never effective, no stored dynamics)
+        # detail: lu (account-level matching defaults ON; stored dynamics exist)
         r = self.client.get("/api/admin/lab/conversation/c_lin_lu")
         self.assertEqual(r.status_code, 200)
         dl = r.json()
-        self.assertIsNone(dl["dynamics"]["stored"])
-        self.assertEqual(dl["dynamics"]["card"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
-        self.assertFalse(dl["consent"]["effective"])
-        self.assertIsNone(dl["consent"]["effective_since"])
+        self.assertIsNotNone(dl["dynamics"]["stored"])
+        self.assertEqual(dl["dynamics"]["card"]["state"], "active")
+        self.assertTrue(dl["consent"]["effective"])
+        self.assertIsNotNone(dl["consent"]["effective_since"])
         self.assertFalse(dl["consent"]["frozen"])
         self.assertEqual(set(dl["consent"]["statuses"].keys()), {"lin", "lu"})
         self.assertEqual(dl["consent"]["statuses"]["lin"]["status"], "granted")
-        self.assertEqual(dl["consent"]["statuses"]["lu"]["status"], "none")
-        self.assertIsNone(dl["consent"]["statuses"]["lu"]["granted_at"])
-        self.assertEqual(dl["features"], [])
+        self.assertEqual(dl["consent"]["statuses"]["lu"]["status"], "granted")
+        self.assertIsNotNone(dl["consent"]["statuses"]["lu"]["granted_at"])
+        self.assertTrue(dl["features"])
         self.assertEqual(len(dl["messages"]), 2)
         self.assertEqual(dl["message_total"], 2)
         self.assertFalse(dl["messages_truncated"])
-        self.assertEqual(sum(1 for m in dl["messages"] if m["eligible"]), 0)
-        for m in dl["messages"]:
-            self.assertFalse(m["eligible"])
+        self.assertEqual(sum(1 for m in dl["messages"] if m["eligible"]), 2)
         # detail: xu (friend + effective; stored row exists; card shows friend override)
         r = self.client.get("/api/admin/lab/conversation/c_lin_xu")
         self.assertEqual(r.status_code, 200)
@@ -758,9 +755,11 @@ class LabSelfTest(unittest.TestCase):
             r = self.client.post("/api/admin/lab/extract", json={"conversation_id": "c_lin_zhou", "day": day})
             assert_ineligible(r, "day_outside_window")
             self.assertEqual(r.json()["day"], day)
-        # single-consent conversation (has messages on T-3) -> conversation_not_effective
+        # account-level matching defaults ON: lin<->lu now participates and has eligible messages
         r = self.client.post("/api/admin/lab/extract", json={"conversation_id": "c_lin_lu", "day": day3})
-        assert_ineligible(r, "conversation_not_effective")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIs(r.json()["eligible"], True)
+        self.assertGreaterEqual(r.json()["message_count"], 1)
         # effective conversation, day inside window but no messages on T-7 -> no_eligible_messages
         r = self.client.post("/api/admin/lab/extract", json={"conversation_id": "c_lin_zhou", "day": day7})
         assert_ineligible(r, "no_eligible_messages")
@@ -805,6 +804,15 @@ class LabSelfTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIs(r.json()["eligible"], True)
         self.assertGreaterEqual(r.json()["message_count"], 1)
+        # both participants off -> conversation_not_effective (restore afterwards)
+        self.client.put("/api/me/matching-enabled", json={"enabled": False})
+        self.login("lu")
+        self.client.put("/api/me/matching-enabled", json={"enabled": False})
+        r = self.client.post("/api/admin/lab/extract", json={"conversation_id": "c_lin_lu", "day": day3})
+        assert_ineligible(r, "conversation_not_effective")
+        self.client.put("/api/me/matching-enabled", json={"enabled": True})
+        self.login("lin")
+        self.client.put("/api/me/matching-enabled", json={"enabled": True})
 
         # extract preview NEVER writes to the DB (no new job/features/messages/observations)
         self.assertEqual(export_before, self.export_snapshot(), "lab extract must not persist anything")

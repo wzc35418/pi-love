@@ -622,8 +622,8 @@ class TestLabE2E(V1Case):
         self.assertIsInstance(oz["opacity"], (int, float))
         self.assertEqual(oz["computed_for_date"], T)
         ol = overview[C_LU]
-        self.assertIs(ol["consent_effective"], False)
-        self.assertIs(ol["has_dynamics"], False)
+        self.assertIs(ol["consent_effective"], True)
+        self.assertIs(ol["has_dynamics"], True)
         ox = overview["c_lin_xu"]
         self.assertIs(ox["is_friend"], True)
         self.assertEqual(ox["friend_state"], "friends")
@@ -735,19 +735,19 @@ class TestLabE2E(V1Case):
         self.assertIn('"a7"', dr.text)
         self.assertIn('"stored"', dr.text)
 
-        # detail: c_lin_lu (never effective): stored null, all messages ineligible, no features
+        # detail: c_lin_lu (default-on matching): stored dynamics, in-window messages eligible
         dl = self.lab_get(lin, f"/api/admin/lab/conversation/{C_LU}").json()
-        self.assertIs(dl["consent"]["effective"], False)
-        self.assertIsNone(dl["consent"]["effective_since"])
+        self.assertIs(dl["consent"]["effective"], True)
+        self.assertIsInstance(dl["consent"]["effective_since"], str)
         self.assertEqual(dl["consent"]["statuses"]["lin"]["status"], "granted")
-        self.assertEqual(dl["consent"]["statuses"]["lu"]["status"], "none")
-        self.assertIsNone(dl["dynamics"]["stored"], "never-effective conversation must have stored=null")
-        self.assertEqual(dl["dynamics"]["card"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
+        self.assertEqual(dl["consent"]["statuses"]["lu"]["status"], "granted")
+        self.assertIsNotNone(dl["dynamics"]["stored"], "default-on conversation must have stored dynamics")
+        self.assertEqual(dl["dynamics"]["card"]["state"], "active")
         self.assertEqual(dl["dynamics"]["card"], self.card(lin, C_LU)["dynamics"])
-        self.assertEqual(dl["features"], [], "never-effective conversation must have no persisted features")
+        self.assertTrue(dl["features"], "default-on conversation should have persisted features")
         self.assertTrue(len(dl["messages"]) > 0, "seed c_lin_lu should keep its messages")
-        self.assertTrue(all(m["eligible"] is False for m in dl["messages"]),
-                        "never-effective conversation: every message must be ineligible")
+        self.assertTrue(all(m["eligible"] is True for m in dl["messages"]),
+                        "in-window messages are eligible under default-on matching")
         self.assertEqual(dl["window"], {"day": T, "start": win_start, "end": win_end})
 
         # unknown / illegal conversation id -> 404 conversation_not_found
@@ -756,7 +756,7 @@ class TestLabE2E(V1Case):
                              f"lab conversation unknown id {bad}")
 
     def test_lab_conversation_eligibility_matrix(self):
-        """同意前 (created_at < effective_since) / 窗口外 / 窗口内且 >= effective_since 的 eligible 标记。"""
+        """默认开启匹配：窗口内参与者消息 eligible；窗口外（当天）消息不 eligible。"""
         h = self.h
         lin = h.demo_client("lin")
         gu = h.demo_client("gu")
@@ -780,22 +780,21 @@ class TestLabE2E(V1Case):
         self.assertEqual(d["consent"]["effective_since"], eff)
         msgs = {m["id"]: m for m in d["messages"]}
         self.assertEqual(set(msgs.keys()), {pre["id"], post["id"], today_msg["id"]})
-        self.assertIs(msgs[pre["id"]]["eligible"], False, "pre-consent message must be ineligible (before effective_since)")
-        self.assertIs(msgs[post["id"]]["eligible"], True, "in-window message >= effective_since must be eligible")
+        self.assertIs(msgs[pre["id"]]["eligible"], True,
+                      "default-on matching backfills the window (no consent cutoff)")
+        self.assertIs(msgs[post["id"]]["eligible"], True, "in-window participant message must be eligible")
         self.assertIs(msgs[today_msg["id"]]["eligible"], False, "message on logical_date (outside T-7..T-1) must be ineligible")
-        self.assertLess(msgs[pre["id"]]["created_at"], eff)
-        self.assertGreaterEqual(msgs[post["id"]]["created_at"], eff)
         self.assertEqual(msgs[today_msg["id"]]["day"], T1)
         self.assertIsNone(d["dynamics"]["stored"])
         self.assertEqual(d["dynamics"]["card"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
 
-        # extract preview for day T (in window): only the post-consent message counts
+        # extract preview for day T (in window): both messages sent on T count (backfill semantics)
         xr = self.lab_post(lin, "/api/admin/lab/extract", {"conversation_id": cid, "day": T})
         x = xr.json()
         self.assertIs(x["eligible"], True, f"extract day T should be eligible: {x}")
         self.assertIsNone(x["reason"])
-        self.assertEqual(x["message_count"], 1, "only messages >= effective_since count for that day")
-        self.assertEqual(x["message_ids"], [post["id"]])
+        self.assertEqual(x["message_count"], 2)
+        self.assertEqual(x["message_ids"], [pre["id"], post["id"]])
         self.assertIs(x["persisted"], False)
         # today (T1) is outside the window T1-7..T1-1
         xr2 = self.lab_post(lin, "/api/admin/lab/extract", {"conversation_id": cid, "day": T1}).json()
@@ -861,7 +860,10 @@ class TestLabE2E(V1Case):
         xr_again = self.lab_post(lin, "/api/admin/lab/extract", {"conversation_id": C_ZHOU, "day": target}).json()
         self.assertEqual(xr_again, x, "repeated extract preview must be identical (idempotent, pure read)")
 
-        # ---- never effective -> conversation_not_effective, raw null, no extraction
+        # ---- both switches off -> conversation_not_effective, raw null, no extraction
+        lin.put("/api/me/matching-enabled", json={"enabled": False})
+        lu = h.demo_client("lu")
+        lu.put("/api/me/matching-enabled", json={"enabled": False})
         xu = self.lab_post(lin, "/api/admin/lab/extract", {"conversation_id": C_LU, "day": day_add(T, -1)}).json()
         self.assertIs(xu["eligible"], False)
         self.assertEqual(xu["reason"], "conversation_not_effective")
@@ -869,6 +871,8 @@ class TestLabE2E(V1Case):
         self.assertEqual(xu["message_count"], 0)
         self.assertIs(xu["persisted"], False)
         self.assertIn(xu.get("message_ids", []), ([], None))
+        lu.put("/api/me/matching-enabled", json={"enabled": True})
+        lin.put("/api/me/matching-enabled", json={"enabled": True})
 
         # ---- day outside window (today T and T-8)
         for bad_day, label in ((T, "today"), (day_add(T, -8), "before window")):

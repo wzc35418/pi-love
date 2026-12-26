@@ -381,9 +381,23 @@ async def get_me(request: Request) -> JSONResponse:
             "profile_summary": summary,
             "relationship_expectation": services.get_expectation(conn, uid),
             "matching_preference": services.get_matching_preference(conn, uid),
+            "matching_enabled": services.matching_enabled(conn, uid),
+            "unread_total": services.unread_total(conn, uid),
             "logical_date": db.logical_date_str(conn),
         }
         return public_json(payload)
+
+
+async def put_matching_enabled(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    enabled = data.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ApiError(422, "validation_error", "enabled 必须是 true 或 false")
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        with conn:
+            services.set_matching_enabled(conn, user["id"], enabled)
+        return public_json({"matching_enabled": services.matching_enabled(conn, user["id"])})
 
 
 async def get_relationship_expectation(request: Request) -> JSONResponse:
@@ -756,6 +770,14 @@ async def post_message(request: Request) -> JSONResponse:
         state = services.participant_state(conn, cid, uid)
         if state == "ended":
             raise ApiError(409, "invalid_state_transition", "会话已结束，请先恢复后再发送")
+        peer_id = services.peer_of(conv, uid)
+        peer_row = services.participant_row(conn, cid, peer_id)
+        if (
+            peer_row is not None
+            and peer_row["state"] == "ended"
+            and peer_row["end_mode"] == "closed"
+        ):
+            raise ApiError(409, "conversation_closed", "对方已结束对话并设置为不接收消息")
         if client_message_id is not None:
             existing = conn.execute(
                 "SELECT id, seq, sender_id, body, created_at FROM messages "
@@ -788,26 +810,11 @@ async def put_consent(request: Request) -> JSONResponse:
     with open_conn(request) as conn:
         user = require_user(request, conn)
         conv = require_participant(conn, request, user)
-        cid = conv["id"]
         uid = user["id"]
-        now = db.logical_now(conn)
         with conn:
-            row = conn.execute(
-                "SELECT status FROM match_consents WHERE conversation_id = ? AND user_id = ?", (cid, uid)
-            ).fetchone()
-            if row is None:
-                conn.execute(
-                    "INSERT INTO match_consents (conversation_id, user_id, status, granted_at, revoked_at) "
-                    "VALUES (?, ?, 'granted', ?, NULL)",
-                    (cid, uid, now),
-                )
-            elif row["status"] == "revoked":
-                conn.execute(
-                    "UPDATE match_consents SET status = 'granted', granted_at = ?, revoked_at = NULL "
-                    "WHERE conversation_id = ? AND user_id = ?",
-                    (now, cid, uid),
-                )
-            # already granted -> idempotent, do not refresh granted_at
+            # Legacy per-conversation alias: matching is now an account-level
+            # switch, so this turns it on for the current account.
+            services.set_matching_enabled(conn, uid, True)
         return public_json(consent_view(conn, conv, uid))
 
 
@@ -815,32 +822,10 @@ async def delete_consent(request: Request) -> JSONResponse:
     with open_conn(request) as conn:
         user = require_user(request, conn)
         conv = require_participant(conn, request, user)
-        cid = conv["id"]
         uid = user["id"]
-        now = db.logical_now(conn)
         with conn:
-            row = conn.execute(
-                "SELECT status FROM match_consents WHERE conversation_id = ? AND user_id = ?", (cid, uid)
-            ).fetchone()
-            if row is not None and row["status"] == "granted":
-                conn.execute(
-                    "UPDATE match_consents SET status = 'revoked', revoked_at = ? "
-                    "WHERE conversation_id = ? AND user_id = ?",
-                    (now, cid, uid),
-                )
-                dyn = conn.execute(
-                    "SELECT data_json FROM conversation_dynamics WHERE conversation_id = ?", (cid,)
-                ).fetchone()
-                if dyn is not None:
-                    data = db.json_load(dyn["data_json"], {}) or {}
-                    if isinstance(data, dict):
-                        data["is_frozen"] = True
-                        data["frozen_at"] = now
-                    conn.execute(
-                        "UPDATE conversation_dynamics SET data_json = ?, is_frozen = 1, frozen_at = ?, "
-                        "updated_at = ? WHERE conversation_id = ?",
-                        (db.json_dump(data), now, now, cid),
-                    )
+            # Legacy per-conversation alias: turn the account-level switch off.
+            services.set_matching_enabled(conn, uid, False)
         return public_json(consent_view(conn, conv, uid))
 
 
@@ -904,6 +889,20 @@ async def cancel_friend_request(request: Request) -> JSONResponse:
         with conn:
             link = services.friend_link_row(conn, cid)
             if link is not None and link["status"] == "pending" and link["requester_id"] == uid:
+                conn.execute("DELETE FROM friend_links WHERE id = ?", (link["id"],))
+        return public_json(_friend_payload(conn, cid, uid))
+
+
+async def unfriend(request: Request) -> JSONResponse:
+    """Remove an accepted friendship (mutual, idempotent); chat/consent stay intact."""
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        conv = require_participant(conn, request, user)
+        cid = conv["id"]
+        uid = user["id"]
+        with conn:
+            link = services.friend_link_row(conn, cid)
+            if link is not None and link["status"] == "accepted":
                 conn.execute("DELETE FROM friend_links WHERE id = ?", (link["id"],))
         return public_json(_friend_payload(conn, cid, uid))
 
@@ -990,7 +989,7 @@ async def list_contacts(request: Request) -> JSONResponse:
 # Visibility / safety
 # ---------------------------------------------------------------------------
 
-async def _visibility_action(request: Request, action: str) -> JSONResponse:
+async def _visibility_action(request: Request, action: str, end_mode: Optional[str] = None) -> JSONResponse:
     with open_conn(request) as conn:
         user = require_user(request, conn)
         conv = require_participant(conn, request, user)
@@ -998,25 +997,51 @@ async def _visibility_action(request: Request, action: str) -> JSONResponse:
         uid = user["id"]
         link = services.friend_link_row(conn, cid)
         is_friend = link is not None and link["status"] == "accepted"
-        state = services.participant_state(conn, cid, uid) or "active"
+        row = services.participant_row(conn, cid, uid)
+        state = (row["state"] if row is not None else None) or "active"
+        current_end_mode = row["end_mode"] if row is not None else None
         now = db.logical_now(conn)
         if action in ("hide", "end") and is_friend:
             raise ApiError(409, "invalid_state_transition", "好友会话不可隐藏或结束")
         if action == "hide" and state == "ended":
             raise ApiError(409, "invalid_state_transition", "已结束的会话请先恢复")
+        last_seq = int(
+            conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) AS m FROM messages WHERE conversation_id = ?", (cid,)
+            ).fetchone()["m"]
+            or 0
+        )
         if action == "hide":
             target = "hidden"
         elif action == "end":
             target = "ended"
         else:
             target = "active"
-        changed = state != target
+        target_mode = (end_mode or "notify") if action == "end" else current_end_mode
+        if action == "end":
+            changed = state != "ended" or current_end_mode != target_mode
+        else:
+            changed = state != target
         if changed:
             with conn:
-                conn.execute(
-                    "UPDATE conversation_participants SET state = ? WHERE conversation_id = ? AND user_id = ?",
-                    (target, cid, uid),
-                )
+                if action == "end":
+                    if state != "ended":
+                        conn.execute(
+                            "UPDATE conversation_participants SET state = 'ended', end_mode = ?, ended_at = ?, "
+                            "last_read_seq = ? WHERE conversation_id = ? AND user_id = ?",
+                            (target_mode, now, last_seq, cid, uid),
+                        )
+                    else:
+                        conn.execute(
+                            "UPDATE conversation_participants SET end_mode = ?, last_read_seq = ? "
+                            "WHERE conversation_id = ? AND user_id = ?",
+                            (target_mode, last_seq, cid, uid),
+                        )
+                else:
+                    conn.execute(
+                        "UPDATE conversation_participants SET state = ? WHERE conversation_id = ? AND user_id = ?",
+                        (target, cid, uid),
+                    )
                 conn.execute(
                     "INSERT INTO safety_events (id, actor_user_id, target_user_id, event_type, conversation_id, "
                     "reason_code, reason_text, created_at) VALUES (?, ?, NULL, ?, ?, NULL, NULL, ?)",
@@ -1034,7 +1059,59 @@ async def restore_conversation(request: Request) -> JSONResponse:
 
 
 async def end_conversation(request: Request) -> JSONResponse:
-    return await _visibility_action(request, "end")
+    data = await read_json(request, required=False)
+    mode = data.get("mode")
+    if mode is not None and mode not in ("closed", "notify"):
+        raise ApiError(422, "validation_error", "mode 只能是 closed（彻底不接收）或 notify（未读提醒）")
+    return await _visibility_action(request, "end", end_mode=mode)
+
+
+async def set_end_mode(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    mode = data.get("mode")
+    if mode not in ("closed", "notify"):
+        raise ApiError(422, "validation_error", "mode 只能是 closed（彻底不接收）或 notify（未读提醒）")
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        conv = require_participant(conn, request, user)
+        cid = conv["id"]
+        uid = user["id"]
+        row = services.participant_row(conn, cid, uid)
+        if row is None or row["state"] != "ended":
+            raise ApiError(409, "invalid_state_transition", "只有已结束的会话可以修改结束后的消息设置")
+        last_seq = int(
+            conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) AS m FROM messages WHERE conversation_id = ?", (cid,)
+            ).fetchone()["m"]
+            or 0
+        )
+        with conn:
+            conn.execute(
+                "UPDATE conversation_participants SET end_mode = ?, last_read_seq = ? "
+                "WHERE conversation_id = ? AND user_id = ?",
+                (mode, last_seq, cid, uid),
+            )
+        return public_json({"conversation_id": cid, "end_mode": mode})
+
+
+async def mark_conversation_read(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        user = require_user(request, conn)
+        conv = require_participant(conn, request, user)
+        cid = conv["id"]
+        uid = user["id"]
+        last_seq = int(
+            conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) AS m FROM messages WHERE conversation_id = ?", (cid,)
+            ).fetchone()["m"]
+            or 0
+        )
+        with conn:
+            conn.execute(
+                "UPDATE conversation_participants SET last_read_seq = ? WHERE conversation_id = ? AND user_id = ?",
+                (last_seq, cid, uid),
+            )
+        return public_json({"conversation_id": cid, "unread": 0})
 
 
 async def block_user(request: Request) -> JSONResponse:
@@ -1285,6 +1362,7 @@ ROUTES = [
     Route("/api/me/relationship-expectation", put_relationship_expectation, methods=["PUT"]),
     Route("/api/me/matching-preference", get_matching_preference, methods=["GET"]),
     Route("/api/me/matching-preference", put_matching_preference, methods=["PUT"]),
+    Route("/api/me/matching-enabled", put_matching_enabled, methods=["PUT"]),
     Route("/api/me/blocks", my_blocks, methods=["GET"]),
     # questions
     Route("/api/questions", get_questions, methods=["GET"]),
@@ -1303,9 +1381,12 @@ ROUTES = [
     Route("/api/conversations/{conversation_id}/topics", get_topics, methods=["GET"]),
     Route("/api/conversations/{conversation_id}/friend-request", request_friend, methods=["POST"]),
     Route("/api/conversations/{conversation_id}/friend-request/cancel", cancel_friend_request, methods=["POST"]),
+    Route("/api/conversations/{conversation_id}/friend", unfriend, methods=["DELETE"]),
     Route("/api/conversations/{conversation_id}/hide", hide_conversation, methods=["POST"]),
     Route("/api/conversations/{conversation_id}/restore", restore_conversation, methods=["POST"]),
     Route("/api/conversations/{conversation_id}/end", end_conversation, methods=["POST"]),
+    Route("/api/conversations/{conversation_id}/end-mode", set_end_mode, methods=["PUT"]),
+    Route("/api/conversations/{conversation_id}/read", mark_conversation_read, methods=["POST"]),
     Route("/api/contacts", list_contacts, methods=["GET"]),
     # friend requests
     Route("/api/friend-requests/{friend_request_id}/accept", accept_friend_request, methods=["POST"]),

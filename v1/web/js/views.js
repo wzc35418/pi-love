@@ -82,26 +82,30 @@
   }
 
   /* ---------- conversation card semantics ---------- */
-  function consentText(consent) {
+  function matchingStates(consent) {
     var c = consent || {};
-    if (c.effective && c.frozen) return '双方已重新同意，下一次结算后恢复更新';
-    if (c.effective) return '双方已同意用于匹配';
-    if (c.frozen) return '已撤回：只停止后续更新，已有画像证据保留';
-    if (c.my_status === 'granted') return '你已同意，等对方同意';
-    if (c.peer_status === 'granted') return '对方已同意，等你决定';
-    if (c.my_status === 'revoked') return '你已撤回同意';
-    if (c.peer_status === 'revoked') return '对方已撤回同意';
-    return '双方都还未同意用于匹配';
+    return {
+      me: c.my_status === 'granted',
+      peer: c.peer_status === 'granted',
+      both: c.my_status === 'granted' && c.peer_status === 'granted'
+    };
+  }
+  function consentText(consent) {
+    var s = matchingStates(consent);
+    if (s.both) return '双方都已开启匹配';
+    if (s.me) return '你已开启匹配；对方已关闭，会话动态暂不更新';
+    if (s.peer) return '对方已开启匹配；你已关闭，只有对方收到匹配更新';
+    return '双方都已关闭匹配';
   }
   function cardTags(card) {
     var c = (card && card.consent) || {};
     var tags = [];
     if (card.is_friend || card.friend_state === 'friends') tags.push({ text: '好友 · 置顶', cls: 'badge--friend' });
-    if (c.frozen) tags.push({ text: c.effective ? '已重新同意 · 待结算恢复' : '已撤回 · 暂停更新', cls: 'badge--frozen' });
-    else if (c.effective) tags.push({ text: '双方已同意', cls: 'badge--ok' });
-    else if (c.my_status === 'granted') tags.push({ text: '等对方同意', cls: 'badge--quiet' });
-    else if (c.peer_status === 'granted') tags.push({ text: '对方已同意，等你', cls: 'badge--warn' });
-    else tags.push({ text: '未进入匹配', cls: 'badge--quiet' });
+    var s = matchingStates(c);
+    if (s.both) tags.push({ text: '匹配中', cls: 'badge--ok' });
+    else if (s.me) tags.push({ text: '你开启 · 对方关闭', cls: 'badge--quiet' });
+    else if (s.peer) tags.push({ text: '对方开启 · 你关闭', cls: 'badge--quiet' });
+    else tags.push({ text: '匹配已关闭', cls: 'badge--quiet' });
     if (card.friend_state === 'pending_out') tags.push({ text: '好友邀请已发出', cls: 'badge--quiet' });
     if (card.friend_state === 'pending_in') tags.push({ text: '对方想加你好友', cls: 'badge--warn' });
     return tags;
@@ -119,9 +123,10 @@
     if (card.is_friend || card.friend_state === 'friends') return '好友会话一直保留、置顶不淡化';
     if (card.state === 'hidden') return '已隐藏 · 可在历史恢复中找回';
     if (card.state === 'ended') return '已结束 · 可在历史恢复中找回';
-    if (c.frozen) return '动态停在撤回前，聊天照常';
-    if (c.effective && Number(d.presence) < 0.42) return '安静了一阵，仍在这里；主动说句话，会亮一点';
-    if (d.state === 'default') return '只是普通聊天，不参与卡片变化';
+    var s = matchingStates(c);
+    if (!s.both) return s.me || s.peer ? '只有一方开启匹配，卡片动态暂不更新' : '双方都关闭了匹配，卡片动态暂停更新';
+    if (Number(d.presence) < 0.42) return '安静了一阵，仍在这里；主动说句话，会亮一点';
+    if (d.state === 'default') return '还没生成动态，或有一方关闭了匹配';
     return '';
   }
   function tagsHtml(tags) {
@@ -525,9 +530,10 @@
         }).join('') + '</div>'
           : '<div class="state-panel"><div class="state-panel__title">还没有会话</div><div class="state-panel__text">去推荐里看看，或者从通讯录找一位好友开始聊天。</div><div class="btn-row"><a class="btn btn--primary btn--small" href="#/recommendations">看看推荐</a></div></div>');
     }
+    var unread = Number(me && me.unread_total) || 0;
     return frame(state, 'chats',
       '<div class="page-head"><div><h1>会话</h1><p>' + (date ? esc(date) + ' · ' : '') + '按每天的相处轻轻变化</p></div>' +
-      '<a class="btn btn--ghost btn--small" href="#/history">历史恢复</a></div>' + content);
+      '<a class="btn btn--ghost btn--small" href="#/history">历史恢复' + (unread > 0 ? ' <span class="badge badge--warn">' + unread + ' 条未读</span>' : '') + '</a></div>' + content);
   }
 
   /* ---------- chat ---------- */
@@ -536,39 +542,41 @@
     var c = card.consent || {};
     var friendState = card.friend_state || 'none';
     var isFriend = !!(card.is_friend || friendState === 'friends');
-    var my = c.my_status || 'none';
+    var my = c.my_status || 'revoked';
+    var peerOn = c.peer_status === 'granted';
+    var bothOn = my === 'granted' && peerOn;
     var peer = card.peer || {};
     var convState = card.state || 'active';
     var consentBadge;
-    if (c.frozen) consentBadge = '<span class="badge badge--frozen">' + (c.effective ? '待结算恢复' : '已冻结') + '</span>';
-    else if (c.effective) consentBadge = '<span class="badge badge--ok">双方已同意</span>';
-    else if (my === 'granted') consentBadge = '<span class="badge badge--quiet">等对方同意</span>';
-    else if (c.peer_status === 'granted') consentBadge = '<span class="badge badge--warn">等你决定</span>';
-    else consentBadge = '<span class="badge badge--quiet">未开启</span>';
+    if (bothOn) consentBadge = '<span class="badge badge--ok">双方都已开启</span>';
+    else if (my === 'granted') consentBadge = '<span class="badge badge--quiet">你已开启 · 对方关闭</span>';
+    else if (peerOn) consentBadge = '<span class="badge badge--quiet">对方开启 · 你关闭</span>';
+    else consentBadge = '<span class="badge badge--quiet">双方都已关闭</span>';
 
     var consentBtn = my === 'granted'
-      ? '<button type="button" class="btn btn--secondary btn--small" data-action="open-revoke">撤回同意</button>'
-      : '<button type="button" class="btn btn--primary btn--small" data-action="toggle-consent">' + (my === 'revoked' ? '重新同意' : '同意用于匹配') + '</button>';
-    var consentNote = '只有双方都同意，之后的对话才会进入匹配与每日更新；同意前的内容会保留，但不会补算。撤回只停止后续更新，已经生成的画像证据保留，普通聊天照常。';
-    if (isFriend) consentNote += ' 好友关系不会改变匹配同意。';
+      ? '<button type="button" class="btn btn--secondary btn--small" data-action="toggle-matching">关闭我的匹配</button>'
+      : '<button type="button" class="btn btn--primary btn--small" data-action="toggle-matching">开启我的匹配</button>';
+    var consentNote = '匹配是账号级开关，默认开启。开启后，你在这段对话里发出的消息会用于更新你自己的画像；会话卡片动态需要双方都开启才会计算。关闭期间不更新，重新开启后会把结算窗口内关闭期间的消息补算进来；普通聊天照常。';
+    if (isFriend) consentNote += ' 好友关系不会改变匹配开关。';
 
     var friendHtml;
     if (friendState === 'friends' || isFriend) {
       friendHtml = '<div class="chat-panel__row"><div><div class="chat-panel__title">好友 · 置顶不淡化</div>' +
         '<div class="chat-panel__sub">好友会话会一直保留在列表顶部，也一直能被找到。</div></div><span class="badge badge--friend">好友</span></div>' +
-        '<div class="chat-note">好友确认和「同意用于匹配」是两件事：好友不会改变匹配同意。好友会话不能隐藏或结束，仍可屏蔽或举报。</div>';
+        '<div class="chat-note">好友确认和「匹配开关」是两件事：好友不会改变匹配开关。好友会话不能隐藏或结束，仍可屏蔽或举报；删除好友后会话、消息与匹配状态都会保留。</div>' +
+        '<div class="chat-actions"><button type="button" class="btn btn--secondary btn--small" data-action="open-unfriend">删除好友</button></div>';
     } else if (friendState === 'pending_out') {
       friendHtml = '<div class="chat-panel__row"><div><div class="chat-panel__title">好友邀请已发出</div>' +
         '<div class="chat-panel__sub">等 ' + esc(peer.display_name || '对方') + ' 回应；对方确认后，你们会成为好友。</div></div><span class="badge badge--quiet">待确认</span></div>' +
         '<div class="chat-actions"><button type="button" class="btn btn--secondary btn--small" data-action="friend-cancel">收回邀请</button></div>';
     } else if (friendState === 'pending_in') {
       friendHtml = '<div class="chat-panel__row"><div><div class="chat-panel__title">' + esc(peer.display_name || '对方') + ' 想加你为好友</div>' +
-        '<div class="chat-panel__sub">成为好友后，会话会置顶且不再变淡；好友不会改变匹配同意。</div></div><span class="badge badge--warn">待你回应</span></div>' +
+        '<div class="chat-panel__sub">成为好友后，会话会置顶且不再变淡；好友不会改变匹配开关。</div></div><span class="badge badge--warn">待你回应</span></div>' +
         '<div class="chat-actions"><button type="button" class="btn btn--primary btn--small" data-action="friend-accept">接受</button>' +
         '<button type="button" class="btn btn--secondary btn--small" data-action="friend-decline">婉拒</button></div>';
     } else {
       friendHtml = '<div class="chat-panel__row"><div><div class="chat-panel__title">加到通讯录</div>' +
-        '<div class="chat-panel__sub">加好友需要双方确认；和「同意用于匹配」是两件事。</div></div></div>' +
+        '<div class="chat-panel__sub">加好友需要双方确认；和「匹配开关」是两件事。</div></div></div>' +
         '<div class="chat-actions"><button type="button" class="btn btn--secondary btn--small" data-action="friend-request">加好友</button></div>';
     }
 
@@ -584,10 +592,22 @@
       '<button type="button" class="btn btn--ghost btn--small" data-action="switch-peer" data-user-id="' + esc(peer.id || '') + '" title="仅本地演示：切换到对方账号查看视角">切换为对方视角（演示）</button>';
     var stateWarn = '';
     if (isFriend) stateWarn = '好友会话会一直保留，不能隐藏或结束；仍可屏蔽或举报。';
+    else if (card.can_send === false && convState !== 'ended') stateWarn = '对方已结束对话并设置为彻底不接收消息，暂时无法发送；你仍可以查看历史消息。';
     else if (convState === 'hidden') stateWarn = '已隐藏：只影响你自己的会话列表，对方不受影响；仍可正常聊天，可在历史恢复里找回。';
     else if (convState === 'ended') stateWarn = '已结束：只影响你自己的会话列表；恢复后才能继续发送消息。';
+    var endMode = card.end_mode || null;
+    var endModeText = endMode === 'closed' ? '彻底不接收消息' : (endMode === 'notify' ? '对方发消息时给未读提醒' : '未设置');
+    var endModePanel = convState === 'ended'
+      ? '<section class="card chat-panel" id="end-mode-panel"><div class="chat-panel__row"><div><div class="chat-panel__title">结束后的消息设置</div>' +
+        '<div class="chat-panel__sub">当前：' + esc(endModeText) + '</div></div></div>' +
+        '<div class="chat-note">彻底不接收：对方将无法继续发送消息；未读提醒：对方仍可发送，消息会出现在「历史恢复」的未读提示里。可随时在这里修改。</div>' +
+        '<div class="chat-actions">' +
+        '<button type="button" class="btn ' + (endMode === 'closed' ? 'btn--primary' : 'btn--secondary') + ' btn--small" data-action="set-end-mode" data-mode="closed">彻底不接收消息</button>' +
+        '<button type="button" class="btn ' + (endMode === 'notify' ? 'btn--primary' : 'btn--secondary') + ' btn--small" data-action="set-end-mode" data-mode="notify">对方发消息时给未读提醒</button>' +
+        '</div></section>'
+      : '';
 
-    return '<section class="card chat-panel" id="consent-panel"><div class="chat-panel__row"><div><div class="chat-panel__title">匹配同意</div>' +
+    return '<section class="card chat-panel" id="consent-panel"><div class="chat-panel__row"><div><div class="chat-panel__title">匹配</div>' +
       '<div class="chat-panel__sub">' + esc(consentText(c)) + '</div></div>' + consentBadge + '</div>' +
       '<p class="chat-note">' + esc(consentNote) + '</p><div class="chat-actions">' + consentBtn + '</div></section>' +
       '<section class="card chat-panel" id="friend-panel">' + friendHtml + '</section>' +
@@ -595,11 +615,12 @@
       '<div class="chat-panel__sub">当前状态：' + esc(stateText(convState)) + (isFriend ? ' · 好友' : '') + '</div></div>' +
       (convState === 'hidden' ? '<span class="badge badge--quiet">已隐藏</span>' : convState === 'ended' ? '<span class="badge badge--frozen">已结束</span>' : '<span class="badge badge--ok">进行中</span>') + '</div>' +
       (stateWarn ? '<div class="chat-warn">' + esc(stateWarn) + '</div>' : '') +
-      '<div class="chat-actions">' + actions + '</div></section>';
+      '<div class="chat-actions">' + actions + '</div></section>' + endModePanel;
   }
   function composerHint(card) {
     if (!card) return '';
     if (card.state === 'ended') return '对话已结束，恢复后才能发送消息。';
+    if (card.can_send === false) return '对方已结束对话并设置为彻底不接收消息，暂时无法发送。';
     if (card.state === 'hidden') return '对话已隐藏，仍可发送消息；对方不受影响。';
     return '消息会自动刷新；文字气泡不会随会话卡片变淡。';
   }
@@ -614,6 +635,7 @@
     var date = state.me ? state.me.logical_date : '';
     var meId = state.me && state.me.user ? state.me.user.id : '';
     var ended = card.state === 'ended';
+    var canSend = card.can_send !== false && !ended;
     var topics = Array.isArray(ch.topics) ? ch.topics : [];
     var draft = (state.ui && typeof state.ui.chatDraft === 'string') ? state.ui.chatDraft : '';
     return '<div class="app-frame chat-page">' +
@@ -626,9 +648,9 @@
       '<div class="chat-messages" id="chat-messages" aria-live="polite">' + renderMessages(ch.messages, meId, date) + '</div>' +
       '</main>' +
       '<div class="chat-composer" id="chat-composer"><div class="chat-composer__inner">' +
-      '<textarea id="chat-input" class="composer-input" rows="1" maxlength="2000" placeholder="写点什么…" aria-label="输入消息" data-input="chat"' + (ended ? ' disabled' : '') + '>' + esc(draft) + '</textarea>' +
-      '<button type="button" class="btn btn--primary composer-send" data-action="send-message" aria-label="发送"' + (ended ? ' disabled' : '') + '>' + icon('send') + '</button></div>' +
-      '<div class="composer-hint' + (ended || card.state === 'hidden' ? ' composer-hint--warn' : '') + '" id="chat-composer-hint">' + esc(composerHint(card)) + '</div></div>' +
+      '<textarea id="chat-input" class="composer-input" rows="1" maxlength="2000" placeholder="写点什么…" aria-label="输入消息" data-input="chat"' + (canSend ? '' : ' disabled') + '>' + esc(draft) + '</textarea>' +
+      '<button type="button" class="btn btn--primary composer-send" data-action="send-message" aria-label="发送"' + (canSend ? '' : ' disabled') + '>' + icon('send') + '</button></div>' +
+      '<div class="composer-hint' + (canSend ? '' : ' composer-hint--warn') + '" id="chat-composer-hint">' + esc(composerHint(card)) + '</div></div>' +
       '</div>';
   }
 
@@ -646,7 +668,8 @@
           return '<div class="row-card">' + avatar({ id: c.user_id, display_name: c.display_name, avatar_url: c.avatar_url }, 'md') +
             '<div class="row-card__body"><div class="row-card__name">' + esc(c.display_name) + '</div>' +
             (sm.public_line ? '<div class="row-card__line">' + esc(sm.public_line) + '</div>' : '') +
-            '</div><div class="row-card__actions"><a class="btn btn--secondary btn--small" href="#/chat/' + encodeURIComponent(String(c.conversation_id || '')) + '">发消息</a></div></div>';
+            '</div><div class="row-card__actions"><a class="btn btn--secondary btn--small" href="#/chat/' + encodeURIComponent(String(c.conversation_id || '')) + '">发消息</a>' +
+            '<button type="button" class="btn btn--ghost btn--small" data-action="open-unfriend" data-conv-id="' + esc(c.conversation_id || '') + '" data-name="' + esc(c.display_name || '对方') + '">删除好友</button></div></div>';
         }).join('') + '</div>'
         : '<div class="state-panel"><div class="state-panel__title">通讯录里还没有好友</div><div class="state-panel__text">在聊天里发出好友邀请，等对方确认后就会出现在这里。</div><div class="btn-row"><a class="btn btn--primary btn--small" href="#/chats">去会话</a></div></div>';
     }
@@ -666,9 +689,11 @@
           var peer = c.peer || {};
           var lm = c.last_message || null;
           var st = stateText(c.state);
+          var unread = Number(c.unread) || 0;
           return '<article class="history-card">' + avatar(peer, 'md') +
             '<div class="history-card__body"><div class="history-card__top"><span class="conv-card__name">' + esc(peer.display_name || '对方') + '</span>' +
             '<span class="badge ' + (c.state === 'ended' ? 'badge--frozen' : 'badge--quiet') + '">' + esc(st) + '</span>' +
+            (unread > 0 ? '<span class="badge badge--warn">' + unread + ' 条未读</span>' : '') +
             (lm && lm.created_at ? '<span class="small muted" style="margin-left:auto;">' + esc(fmtTime(lm.created_at, meDate)) + '</span>' : '') + '</div>' +
             '<div class="history-card__preview">' + (lm && lm.body ? esc(lm.body) : '还没有消息') + '</div>' +
             '<div class="history-card__actions"><a class="btn btn--secondary btn--small" href="#/chat/' + encodeURIComponent(String(c.conversation_id)) + '">查看聊天</a>' +
@@ -695,8 +720,10 @@
     var completedFlag = completed ? '已完成' : '未完成';
     var expectation = m.relationship_expectation || 'open';
     var pref = (m.matching_preference && typeof m.matching_preference.stated_similarity === 'number') ? m.matching_preference.stated_similarity : 0.5;
+    var matchingOn = m.matching_enabled !== false;
     var blocks = state.meBlocks && Array.isArray(state.meBlocks.data) ? state.meBlocks.data : [];
     var blocksError = state.meBlocks && state.meBlocks.error;
+    var unreadTotal = Number(m.unread_total) || 0;
     var expectOpts = [
       { mode: 'open', title: '顺其自然', desc: '不设限，让相处慢慢决定。' },
       { mode: 'friend_only', title: '只交朋友', desc: '作为明确的期待：和想找伴侣的人不互相推荐。' },
@@ -713,6 +740,10 @@
       '<p class="note" style="margin-top:8px;">画像只读：内容由问卷生成，这里没有编辑入口。</p>' +
       (!completed ? '<div class="btn-row" style="margin-top:10px;"><a class="btn btn--primary btn--small" href="#/onboarding">继续完成问卷</a></div>' : '') +
       '</section>' +
+
+      '<section class="card"><div class="section__head"><h2>匹配功能</h2><span class="badge ' + (matchingOn ? 'badge--ok' : 'badge--quiet') + '">' + (matchingOn ? '已开启' : '已关闭') + '</span></div>' +
+      '<p class="note">默认开启，可随时关闭。开启后，你发出的消息会用于更新你自己的画像；只有双方都开启的会话才会计算卡片动态。关闭期间不更新，重新开启后会把结算窗口内关闭期间的消息补算进来。</p>' +
+      '<div class="chat-actions"><button type="button" class="btn ' + (matchingOn ? 'btn--secondary' : 'btn--primary') + ' btn--small" data-action="toggle-matching">' + (matchingOn ? '关闭匹配' : '开启匹配') + '</button></div></section>' +
 
       '<section class="card"><div class="section__head"><h2>关系预期</h2><span class="muted small">仅作参考或明确条件</span></div>' +
       '<div class="segment" role="group" aria-label="关系预期">' + expectOpts.map(function (o) {
@@ -737,7 +768,7 @@
       '<p class="note" style="margin-top:8px;">屏蔽只影响推荐与匹配入口；会话和消息都会保留，仍然可以聊天。本地演示版不提供解除屏蔽。</p></section>' +
 
       '<section class="card"><div class="section__head"><h2>更多</h2></div><div class="me-links">' +
-      '<a class="me-link" href="#/history"><span>历史恢复</span><span class="me-link__hint">查看已隐藏 / 已结束</span></a>' +
+      '<a class="me-link" href="#/history"><span>历史恢复</span><span class="me-link__hint">查看已隐藏 / 已结束' + (unreadTotal > 0 ? ' · ' + unreadTotal + ' 条未读' : '') + '</span></a>' +
       (completed
         ? '<div class="me-link"><span>我的问卷</span><span class="me-link__hint">已完成（只读）</span></div>'
         : '<a class="me-link" href="#/onboarding"><span>我的问卷</span><span class="me-link__hint">继续完成</span></a>') +
@@ -752,8 +783,8 @@
   var OUTCOME_LABELS = {
     processed: '已处理',
     skipped_no_messages: '无新消息 · 跳过',
-    skipped_not_effective: '未双方同意 · 不抽取',
-    frozen: '已撤回 · 冻结',
+    skipped_not_effective: '未开启匹配 · 不抽取',
+    frozen: '冻结 · 不更新',
     failed: '处理失败'
   };
   var OUTCOME_ORDER = ['processed', 'skipped_no_messages', 'skipped_not_effective', 'frozen', 'failed'];
@@ -814,7 +845,7 @@
       var code = o.outcome || 'failed';
       var pair = pairNameForConvId(o.conversation_id, data, map);
       var facts = [];
-      facts.push('有效同意：' + (o.consent_effective ? '是' : '否'));
+      facts.push('参与匹配：' + (o.consent_effective ? '是' : '否'));
       facts.push('消息数：' + Number(o.message_count || 0));
       facts.push('观察写入：' + Number(o.observations_written || 0));
       facts.push('动态更新：' + (o.dynamics_updated ? '是' : '否'));
@@ -841,7 +872,7 @@
     var statuses = consent.statuses || {};
     var statusTexts = Object.keys(statuses).map(function (uid) {
       var s = statuses[uid] || {};
-      return adminUserName(uid, map) + '：' + (s.status || 'none') + (s.granted_at ? '（同意 ' + fmtTime(s.granted_at, conv.logical_date) + '）' : '');
+      return adminUserName(uid, map) + '：' + (s.status || 'none');
     });
     var dyn = conv.dynamics || {};
     var kv = [];
@@ -851,7 +882,7 @@
       return adminUserName(idv, map);
     }).join(' · ') : '—']);
     kv.push(['可见性', stateTexts.length ? stateTexts.join(' · ') : '—']);
-    kv.push(['同意', (consent.effective ? '双方有效' : '未生效') + (consent.frozen ? ' · 已冻结' : '') + (statusTexts.length ? ' · ' + statusTexts.join(' · ') : '') + (consent.effective_since ? ' · 生效于 ' + fmtTime(consent.effective_since, conv.logical_date) : '')]);
+    kv.push(['匹配', (consent.effective ? '至少一方开启' : '双方关闭') + (statusTexts.length ? ' · ' + statusTexts.join(' · ') : '')]);
     kv.push(['好友', conv.friend_state || 'none']);
     kv.push(['存在感', fmtNum(dyn.presence, 3) + '（' + (dyn.state || 'default') + '）']);
     kv.push(['卡片透明度', fmtNum(dyn.opacity, 2) + (dyn.computed_for_date ? ' · 结算日 ' + dyn.computed_for_date : '')]);
@@ -872,7 +903,7 @@
     return '<div class="app-frame">' + header(state, '管理端', { back: '#/recommendations', adminLink: false }) +
       '<main class="page" id="main">' +
       '<div class="lab-entry"><a class="btn btn--secondary btn--small lab-entry__link" href="/lab.html" target="_blank" rel="noopener">打开算法调试台（宽屏）</a><span class="lab-entry__hint">独立桌面 · 仅管理员 · 内部调试数据</span></div>' +
-      '<div class="callout callout--amber admin-callout"><span class="callout__icon">' + icon('shield') + '</span><span><strong>未同意不抽取；撤回后停止更新，但已有派生保留。</strong><br>只有双方有效同意的会话进入每日结算；撤回只冻结动态，不删除已经生成的画像证据与观察日。这里的所有数字只在管理端可见。</span></div>' +
+      '<div class="callout callout--amber admin-callout"><span class="callout__icon">' + icon('shield') + '</span><span><strong>未开启匹配不抽取；关闭后停止更新，重新开启会补算窗口内关闭期间的消息，已有派生保留。</strong><br>至少一方开启的会话进入每日结算；只有双方都开启时才会更新会话卡片动态。这里的所有数字只在管理端可见。</span></div>' +
       '<div class="admin-stats">' +
       '<div class="admin-stat"><div class="admin-stat__label">逻辑日期</div><div class="admin-stat__value">' + esc(data.logical_date || '—') + '</div></div>' +
       '<div class="admin-stat"><div class="admin-stat__label">会话数</div><div class="admin-stat__value">' + convs.length + '</div></div>' +
@@ -921,8 +952,16 @@
       confirmAction = 'confirm-hide'; actions = '<button type="button" class="btn btn--primary btn--block" data-action="confirm-hide">隐藏</button><button type="button" class="btn btn--ghost btn--block" data-action="close-modal">取消</button>';
     } else if (m.type === 'end') {
       title = '结束这段对话？';
-      body = '<p>结束后，' + name + ' 会从你的会话列表移到「历史恢复」，在恢复之前不能再发送新消息。对方不受影响，消息都会保留。</p>';
-      confirmAction = 'confirm-end'; actions = '<button type="button" class="btn btn--primary btn--block" data-action="confirm-end">结束对话</button><button type="button" class="btn btn--ghost btn--block" data-action="close-modal">取消</button>';
+      body = '<p>结束后，' + name + ' 会从你的会话列表移到「历史恢复」，你自己在恢复前不能再发送新消息。请选择结束后的消息处理方式：</p>' +
+        '<p><strong>彻底不接收消息</strong>：对方将无法继续发送消息。<br><strong>对方发消息时给未读提醒</strong>：对方仍可发送，消息会出现在「历史恢复」的未读提示里。</p>' +
+        '<p class="note">这个设置只影响你自己，之后可以点开这段已结束的会话随时修改；消息都会保留。</p>';
+      actions = '<button type="button" class="btn btn--primary btn--block" data-action="confirm-end" data-mode="closed">结束后彻底不接收消息</button>' +
+        '<button type="button" class="btn btn--secondary btn--block" data-action="confirm-end" data-mode="notify">对方发消息时给未读提醒</button>' +
+        '<button type="button" class="btn btn--ghost btn--block" data-action="close-modal">取消</button>';
+    } else if (m.type === 'unfriend') {
+      title = '删除好友？';
+      body = '<p>删除后，你和 ' + name + ' 会互相从通讯录移除，会话不再置顶，也不再保持好友的全亮展示；之后可以重新加好友。</p><p>聊天记录、消息、匹配状态和已有动态都会保留，普通聊天照常，删除好友也不会自动屏蔽对方。</p>';
+      confirmAction = 'confirm-unfriend'; actions = '<button type="button" class="btn btn--danger btn--block" data-action="confirm-unfriend">删除好友</button><button type="button" class="btn btn--ghost btn--block" data-action="close-modal">取消</button>';
     } else if (m.type === 'block') {
       title = '屏蔽 ' + name + '？';
       body = '<p>对方不会收到通知。你们不再出现在彼此的推荐里，后续也不会再被推荐。</p><p>会话与消息都会保留，普通聊天照常；屏蔽不会改变同意、好友关系或动态。本地演示版不提供解除屏蔽。</p>';

@@ -18,13 +18,13 @@
   var OUTCOME_LABELS = {
     processed: '已处理',
     skipped_no_messages: '无新消息 · 跳过',
-    skipped_not_effective: '未双方同意 · 不抽取',
-    frozen: '已撤回 · 冻结',
+    skipped_not_effective: '未开启匹配 · 不抽取',
+    frozen: '冻结 · 不更新',
     failed: '处理失败'
   };
   var EXPECTATION_LABELS = { open: '顺其自然', friend_only: '只交朋友', romance_only: '期待发展关系' };
   var REASON_LABELS = {
-    conversation_not_effective: '会话尚未双方有效同意，不抽取',
+    conversation_not_effective: '双方都未开启匹配，不抽取',
     day_outside_window: '日期不在结算窗口（T-7..T-1）内',
     no_eligible_messages: '当天没有符合条件的消息'
   };
@@ -609,7 +609,7 @@
     var names = Array.isArray(c.users) ? c.users.map(function (u) { return (u && typeof u === 'object') ? (u.display_name || u.id || '—') : String(u); }).join(' ↔ ') : '';
     var extra = [];
     if (c.is_friend) extra.push('好友');
-    if (c.consent_effective === false) extra.push('未生效');
+    if (c.consent_effective === false) extra.push('未开启匹配');
     if (c.has_dynamics === false) extra.push('无存储 dynamics');
     return names + '（' + (c.id || '') + '）' + (extra.length ? ' · ' + extra.join(' · ') : '');
   }
@@ -676,7 +676,7 @@
         kvRow('consent.effective_since', '<span class="lab-mono">' + esc(consent.effective_since || '—') + '</span>') +
         kvRow('window（结算窗口 T-7..T-1）', 'day = <span class="lab-mono">' + esc(win.day || '—') + '</span> · start = <span class="lab-mono">' + esc(win.start || '—') + '</span> · end = <span class="lab-mono">' + esc(win.end || '—') + '</span>') +
         '</dl>' +
-        '<div class="lab-card__head" style="margin-top:12px;margin-bottom:6px;"><h2 style="font-size:12.5px;">consent.statuses</h2><span class="lab-hint">按用户列出同意 / 撤回时间</span></div>' +
+        '<div class="lab-card__head" style="margin-top:12px;margin-bottom:6px;"><h2 style="font-size:12.5px;">consent.statuses</h2><span class="lab-hint">按用户列出匹配开关状态</span></div>' +
         (Object.keys(statuses).length ? '<div class="lab-table-wrap"><table class="lab-table"><thead><tr><th>用户</th><th>status</th><th>granted_at</th><th>revoked_at</th></tr></thead><tbody>' +
           Object.keys(statuses).map(function (id) {
             var s = statuses[id] || {};
@@ -745,7 +745,7 @@
       var trunc = data.messages_truncated === true;
       body += '<section class="lab-card lab-card--flush"><div class="lab-card__head lab-card__head--flush"><h2>消息（messages，seq 升序 · 最多 500 条）</h2><span class="lab-hint">message_total = ' + esc(fmtDbg(data.message_total)) + ' · 显示 ' + esc(messages.length) + ' 条' + (trunc ? ' · messages_truncated = true' : '') + '</span></div>' +
         (trunc ? '<div style="padding:10px 16px 0;"><div class="lab-callout lab-callout--warn">消息超过 500 条，仅展示前 500 条（messages_truncated = true）。</div></div>' : '') +
-        '<div style="padding:10px 16px 0;"><p class="lab-hint" style="margin:0 0 8px;">eligible = 当前 consent.effective_since 生效后、且落在窗口 T-7..T-1 的参与者消息（仅调试计算，不代表公开字段）。</p></div>' +
+        '<div style="padding:10px 16px 0;"><p class="lab-hint" style="margin:0 0 8px;">eligible = 至少一方开启匹配后、落在窗口 T-7..T-1 的参与者消息（仅调试计算，不代表公开字段）。</p></div>' +
         (messages.length ? '<div style="padding:0 16px 14px;"><div class="lab-msg-scroll"><table class="lab-table"><thead><tr><th class="lab-num">seq</th><th>发件人</th><th>时间</th><th>eligible</th><th>正文</th></tr></thead><tbody>' +
           messages.map(function (msg) {
             var sid = msg.sender_id || '';

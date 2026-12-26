@@ -170,7 +170,6 @@ def _insert_conversation(
     created_at: str,
     messages: list[tuple[int, str, str, str]],
     today: date,
-    consents: dict[str, Optional[tuple[int, str]]],
     friend: Optional[dict] = None,
 ) -> None:
     low, high = sorted([user_a, user_b])
@@ -190,15 +189,6 @@ def _insert_conversation(
             "INSERT INTO messages (id, conversation_id, sender_id, seq, body, client_message_id, created_at) "
             "VALUES (?, ?, ?, ?, ?, NULL, ?)",
             (f"m_{cid}_{seq:02d}", cid, sender, seq, body, created),
-        )
-    for uid, spec in consents.items():
-        if spec is None:
-            continue
-        offset, hhmmss = spec
-        conn.execute(
-            "INSERT INTO match_consents (conversation_id, user_id, status, granted_at, revoked_at) "
-            "VALUES (?, ?, 'granted', ?, NULL)",
-            (cid, uid, db.day_offset(today, offset, hhmmss)),
         )
     if friend is not None:
         conn.execute(
@@ -268,7 +258,6 @@ def seed_database(conn: sqlite3.Connection, *, trigger_source: str = "seed") -> 
         created_at=db.day_offset(today, -8, "09:30:00"),
         messages=_zhou_messages(),
         today=today,
-        consents={"lin": (-8, "10:00:00"), "zhou": (-8, "10:00:00")},
     )
     _insert_conversation(
         conn,
@@ -278,7 +267,6 @@ def seed_database(conn: sqlite3.Connection, *, trigger_source: str = "seed") -> 
         created_at=db.day_offset(today, -8, "09:30:00"),
         messages=_su_messages(),
         today=today,
-        consents={"lin": (-8, "10:00:00"), "su": (-8, "10:00:00")},
     )
     _insert_conversation(
         conn,
@@ -288,7 +276,6 @@ def seed_database(conn: sqlite3.Connection, *, trigger_source: str = "seed") -> 
         created_at=db.day_offset(today, -4, "08:30:00"),
         messages=_lu_messages(),
         today=today,
-        consents={"lin": (-4, "09:00:00"), "lu": None},
     )
     _insert_conversation(
         conn,
@@ -298,7 +285,6 @@ def seed_database(conn: sqlite3.Connection, *, trigger_source: str = "seed") -> 
         created_at=db.day_offset(today, -8, "09:30:00"),
         messages=_xu_messages(),
         today=today,
-        consents={"lin": (-8, "10:00:00"), "xu": (-8, "10:00:00")},
         friend={
             "id": "fr_lin_xu",
             "requester_id": "lin",

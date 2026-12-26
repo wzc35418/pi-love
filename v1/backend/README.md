@@ -33,10 +33,11 @@ python -m unittest discover -s v1/backend/tests -t . -v
 
 `tests/test_backend.py` uses `starlette.testclient.TestClient` + `unittest`
 against a private SQLite file under `.tmp/` and resets the demo state before
-each test. It currently has 25 test methods / ~500 assertions covering auth
+each test. It currently has 27 test methods / ~500 assertions covering auth
 (register/login/demo/logout), questionnaire shape + validation + lock,
 recommendations red-line scan, conversations/messages polling/idempotency,
-single-sided/effective consent, withdrawal freeze + no deletion + re-consent,
+account-level matching toggle (default on) + opt-out, one-sided profile update,
+both-on dynamics, re-enable backfill, legacy alias,
 friendship (request/accept/cancel/decline/auto-accept) incl. friend hide/end
 409, hide/restore/end, blocks/reports, relationship expectation + matching
 preference, topics, settlement idempotency, time travel (+1 day makes the
@@ -50,8 +51,8 @@ admin permissions, non-participant 404s and static/API 404 behaviour.
 | `app.py` | `create_app()`; all `/api/*` routes, auth cookie (`pilove_session`), error envelope `{error:{code,message}}`, static hosting (`/` → `v1/web/index.html`, SPA fallback, `/api/*` never falls back), admin endpoints |
 | `db.py` | SQLite schema (WAL, foreign keys), settings (`logical_date`, `seeded_at`), logical clock (`logical_date + local HH:MM:SS`, naive ISO strings), id/json helpers |
 | `security.py` | PBKDF2 password hashing, session tokens (only SHA-256 hash stored), SVG avatar rendering |
-| `services.py` | domain rules: cards/consent/friendship/visibility, recommendation gate, engine call orchestration, settlement persistence (profiles/features/dynamics/jobs), admin state/export |
-| `seed.py` | CONTRACT §7.1 seed: 10 accounts + 11-question answers + profiles via `v1.engine`, 4 conversations (`c_lin_zhou` high activity, `c_lin_su` low activity, `c_lin_lu` single consent, `c_lin_xu` friend+effective), messages/consent timestamps relative to the seed day, initial settlement |
+| `services.py` | domain rules: cards/matching switch/friendship/visibility, recommendation gate, engine call orchestration, settlement persistence (profiles/features/dynamics/jobs), admin state/export |
+| `seed.py` | CONTRACT §7.1 seed: 10 accounts + 11-question answers + profiles via `v1.engine`, 4 conversations (`c_lin_zhou` high activity, `c_lin_su` low activity, `c_lin_lu` normal active, `c_lin_xu` friend), messages relative to the seed day, matching default on, initial settlement |
 | `engine_bridge.py` | **only** place that imports `v1.engine` (CONTRACT §9): `question_seed`, `build_and_serialize_profile`, `profile_public_summary`, `rank_candidates`, `recommend_detail`, `run_day`, `card_dynamics`, `suggest_topics`, `extract_for_day`. No algorithm logic is duplicated here. |
 | `sanitize.py` | public-response forbidden-key scanner (`scan_public`); every public JSON response is scanned and a leak is turned into a 500 instead of being emitted (admin endpoints excluded) |
 
@@ -62,8 +63,12 @@ admin permissions, non-participant 404s and static/API 404 behaviour.
   `v1.engine.run_day`; the returned `profiles` (incl. `settled_days`),
   `features` and `dynamics` are persisted verbatim into
   `user_profiles` / `conversation_daily_features` / `conversation_dynamics`
-  (upserts; existing derivation rows are never deleted). Old features/observations/
-  dynamics are preserved on consent withdrawal (freeze only). Backend pre-calls
+  (upserts; existing derivation rows are never deleted). Matching is an
+  account-level opt-out switch (`users.match_enabled`, default 1); any enabled
+  participant makes the conversation eligible, but profile updates are only
+  persisted for enabled users and dynamics only when both are enabled. Turning
+  matching back on backfills the settlement window (`T-7..T-1`). Old features/
+  observations/dynamics are never deleted. Backend pre-calls
   `extract_for_day` for new / same-epoch partial-failed dates in the window and
   passes `extractions` to `run_day`; `run_day` may still auto-extract for new dates.
 - **Job outcomes/counts**: outcomes use canonical `SettlementConversationOutcome`
@@ -71,13 +76,14 @@ admin permissions, non-participant 404s and static/API 404 behaviour.
   `job.counts` exposes the five canonical counts at the TOP level plus
   `conversations_total` and `outcome_totals`; internal engine counters (without
   internal status names) live under `counts.diagnostics`.
-- **`skipped_no_messages`** appears when an effective conversation has no
+- **`skipped_no_messages`** appears when a conversation with at least one enabled
+  participant has no
   eligible messages and no features in the `T-7..T-1` window (e.g., a brand-new
-  conversation with both consents granted and no messages, settled before any
+  conversation with default-on matching and no messages, settled before any
   messages; or after travelling far enough that the window has moved past all
   seeded data).
 - **`dynamics.state`** (Lead-confirmed): no row = `default`; row not frozen =
-  `active`; withdrawn/frozen = `frozen`; friend display override = `friend`
+  `active`; legacy frozen data = `frozen`; friend display override = `friend`
   (presence/opacity 1.0, pinned; no write-back to the table). `card_dynamics`
   is called for every card; its optional display-layer recency boost when the
   latest message is newer than the settled day is engine behaviour (stored
@@ -87,7 +93,7 @@ admin permissions, non-participant 404s and static/API 404 behaviour.
   can be neither hidden nor ended (409); `restore` is idempotent (200).
 - **Blocks/reports**: block pairs are excluded from recommendations both ways;
   reports only exclude the reporter's target from the reporter's own
-  recommendations. Blocking never changes consent/dynamics, never forbids
+  recommendations. Blocking never changes matching/dynamics, never forbids
   sending and never hides the conversation. Direct `POST /blocks` for a self or
   unknown user → 422 / 404.
 - **Question answers**: validated against `engine.question_seed()` (types/ranges,
@@ -114,7 +120,7 @@ values/confidence, scores, gate reasons) are only returned by these endpoints.
 | `GET /api/admin/lab/profile/{user_id}` | raw answers ordered by question id (Q01..; open-text included), full `profile.entries` (all dimensions, sorted by key), coverage/mean_confidence/profile_confidence, public summary, expectation, preference, `settled_days`; missing profile → empty/zero structures; unknown user → 404 `user_not_found` |
 | `GET /api/admin/lab/recommendations?viewer=` | `{viewer,date,stated_similarity,stated_preference,plan,candidates}`. Same `profiles` + `GateContext` + `stated_similarity` + `today` as the public recommendation path; `plan.items` order equals public `/api/recommendations` order (asserted in tests); candidates cover every other user with a profile, sorted by `candidate_id`. Per candidate: `gate:{passed,reasons}` (`reasons` are `[{code,label}]` objects passed through from the engine, per Lead ruling), `score` (full `score_pair` internals) or `null`, `in_plan`, `mode`, public `reasons`, `excluded_reason` (first code string / `not_in_plan` / `no_profile`). `score.gate_reasons` and `plan.items[].gate_reasons` are code-string arrays. Unknown viewer → 404; no profile → 409 `profile_required`; missing viewer → 422 |
 | `GET /api/admin/lab/conversations` | all conversations: users names, `is_friend`, `friend_state` (none/pending/friends), `consent_effective`, `states`, `has_dynamics`, card-view `presence/opacity/dynamics_state/computed_for_date` |
-| `GET /api/admin/lab/conversation/{id}` | merged conversation/consent/dynamics/features/messages; `dynamics.stored` = parsed `data_json` or `null`, `dynamics.card` = card view (friend/default/active/frozen); `features` all persisted rows ascending by `feature_date` (parsed `data_json`); `messages` up to 500 by seq with `sender_name`, `day`, `eligible` (effective && `created_at >= effective_since` && day in `T-7..T-1`), plus `messages_truncated` / `message_total`; `window` = `{day: logical_date, start: T-7, end: T-1}`; unknown → 404 `conversation_not_found`; admin can read any conversation |
+| `GET /api/admin/lab/conversation/{id}` | merged conversation/consent/dynamics/features/messages; `dynamics.stored` = parsed `data_json` or `null`, `dynamics.card` = card view (friend/default/active/frozen); `features` all persisted rows ascending by `feature_date` (parsed `data_json`); `messages` up to 500 by seq with `sender_name`, `day`, `eligible` (at least one participant matching on && day in `T-7..T-1`), plus `messages_truncated` / `message_total`; `window` = `{day: logical_date, start: T-7, end: T-1}`; unknown → 404 `conversation_not_found`; admin can read any conversation |
 | `POST /api/admin/lab/extract` | body `{conversation_id, day?}`; `day` defaults to `logical_date` (normally outside the `T-7..T-1` window → `day_outside_window`); invalid date/missing id → 422, unknown conversation → 404. Ineligible responses are `200 {eligible:false, reason, provider:null, message_count:0, message_ids:[], raw:null, validation:null, persisted:false, note}` with `reason` in `conversation_not_effective` / `day_outside_window` / `no_eligible_messages` (the engine is **not** called). Eligible: messages of that day from participants with `created_at >= effective_since` → `provider` (`local`/`llm`), `raw` (no top-level `input_message_ids`), `validation:{ok,errors}`, `message_ids`, `message_count`, `persisted:false`. **Never writes to the DB** (tests compare the `/api/admin/export` snapshot before/after) |
 
 Notes:

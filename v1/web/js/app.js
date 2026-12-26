@@ -260,6 +260,13 @@
           ]);
           if (token !== routeToken) return;
           state.chat.card = results[0];
+          if (state.chat.card && state.chat.card.state === 'ended'
+              && state.chat.card.end_mode === 'notify' && Number(state.chat.card.unread) > 0) {
+            try {
+              await api.markRead(cid);
+              state.chat.card.unread = 0;
+            } catch (e2) { /* read marker is best-effort */ }
+          }
           state.chat.messages = (results[1] && Array.isArray(results[1].messages)) ? results[1].messages.slice().sort(function (a, b) { return Number(a.seq) - Number(b.seq); }) : [];
           state.chat.topics = (results[2] && Array.isArray(results[2].topics)) ? results[2].topics : [];
         } catch (e) {
@@ -352,9 +359,14 @@
     pollTimer = setInterval(function () {
       if (!state.route || state.route.name !== 'chats') return;
       if (document.hidden) return;
-      api.getConversations('active').then(function (data) {
+      Promise.all([api.getConversations('active'), api.getMe()]).then(function (res) {
         if (!state.route || state.route.name !== 'chats') return;
-        if (JSON.stringify(data) !== JSON.stringify(state.chatList.data)) {
+        var data = res[0];
+        var me = res[1];
+        var changed = JSON.stringify(data) !== JSON.stringify(state.chatList.data)
+          || ((state.me && state.me.unread_total) || 0) !== ((me && me.unread_total) || 0);
+        cacheMe(me);
+        if (changed) {
           state.chatList.data = data;
           renderPreserveScroll();
         }
@@ -412,6 +424,12 @@
     if (merged.length !== state.chat.messages.length) {
       state.chat.messages = merged;
       updateChatMessages();
+    }
+    if (incoming.length > 0 && state.chat.card && state.chat.card.state === 'ended'
+        && state.chat.card.end_mode === 'notify' && Number(state.chat.card.unread) > 0) {
+      state.chat.card.unread = 0;
+      api.markRead(id).catch(function () { /* best-effort */ });
+      updateChatChrome();
     }
     if (JSON.stringify(results[0]) !== JSON.stringify(state.chat.card)) {
       state.chat.card = results[0];
@@ -478,6 +496,7 @@
     var card = state.chat.card;
     if (!card) return;
     if (card.state === 'ended') { showToast('对话已结束，恢复后才能发送消息。', 'error'); return; }
+    if (card.can_send === false) { showToast('对方已结束对话并设置为不接收消息，暂时无法发送。', 'error'); return; }
     var body = input.value.trim();
     if (!body) { showToast('写点什么再发送吧。', 'error'); input.focus(); return; }
     var id = state.route && state.route.conversationId;
@@ -711,6 +730,22 @@
       }
       return;
     }
+    if (action === 'toggle-matching') {
+      var current = !(state.me && state.me.matching_enabled === false);
+      try {
+        var mr = await api.setMatchingEnabled(!current);
+        await refreshMe();
+        showToast(
+          mr && mr.matching_enabled
+            ? '已开启匹配；你之后发出的消息会用于更新自己的画像。'
+            : '已关闭匹配；之后不再更新，重新开启会补算结算窗口内关闭期间的消息。',
+          'ok'
+        );
+        if (state.route.name === 'chat') await refreshChatCard();
+        else renderPreserveScroll();
+      } catch (e) { throw e; }
+      return;
+    }
     if (action === 'friend-request') {
       if (!convId) return;
       try {
@@ -741,6 +776,30 @@
       } catch (e) { throw e; }
       return;
     }
+    if (action === 'open-unfriend') {
+      openModal({
+        type: 'unfriend',
+        name: el.getAttribute('data-name') || '对方',
+        convId: el.getAttribute('data-conv-id') || convId || ''
+      });
+      return;
+    }
+    if (action === 'confirm-unfriend') {
+      var um = state.ui.modal;
+      closeModal();
+      var ucid = (um && um.convId) || convId;
+      if (!ucid) return;
+      try {
+        await api.unfriend(ucid);
+        showToast('已删除好友；聊天记录和同意记录都保留。', 'ok');
+        if (state.route.name === 'chat') await refreshChatCard();
+        else if (state.route.name === 'contacts') {
+          state.contacts.data = await api.getContacts();
+          renderPreserveScroll();
+        }
+      } catch (e) { throw e; }
+      return;
+    }
     if (action === 'open-hide' || action === 'open-end') {
       var c0 = state.chat.card;
       if (!c0) return;
@@ -752,12 +811,20 @@
       return;
     }
     if (action === 'confirm-hide' || action === 'confirm-end') {
+      var endMode = el.getAttribute('data-mode') || 'notify';
       closeModal();
       if (!convId) return;
       try {
         if (action === 'confirm-hide') await api.hideConversation(convId);
-        else await api.endConversation(convId);
-        showToast(action === 'confirm-hide' ? '已隐藏，可在历史恢复中找到。' : '已结束，可在历史恢复中找到。', 'ok');
+        else await api.endConversation(convId, endMode);
+        showToast(
+          action === 'confirm-hide'
+            ? '已隐藏，可在历史恢复中找到。'
+            : (endMode === 'closed'
+              ? '已结束：彻底不接收消息，可在历史恢复中找到并修改。'
+              : '已结束：对方发消息时会出现在历史恢复的未读提示里。'),
+          'ok'
+        );
         if (window.location.hash === '#/history') await handleRoute();
         else window.location.hash = '#/history';
       } catch (e) {
@@ -768,6 +835,22 @@
         }
         throw e;
       }
+      return;
+    }
+    if (action === 'set-end-mode') {
+      var newMode = el.getAttribute('data-mode');
+      if (!convId || (newMode !== 'closed' && newMode !== 'notify')) return;
+      try {
+        await api.setEndMode(convId, newMode);
+        await refreshMe();
+        showToast(
+          newMode === 'closed'
+            ? '已设置：结束后彻底不接收消息。'
+            : '已设置：对方发消息时给未读提醒。',
+          'ok'
+        );
+        await refreshChatCard();
+      } catch (e) { throw e; }
       return;
     }
     if (action === 'restore-conv') {

@@ -40,12 +40,12 @@ python v1/run.py
 | `#/onboarding` | 首轮问卷 | 从 `GET /api/questions` 读取 11 题；按 `kind` 渲染：`likert` 1–7、`slider` 0–1（只显示两端文字标签，不显示数值）、`multi_select` / `multi_select_selected_only`（按 `options` 渲染，遵守 `min_select`/`max_select`）、`open_text`；每题可留空或点「跳过此题」；客户端校验后 `POST /api/questions/answers`；提交后不可编辑；已完成用户访问会跳推荐 |
 | `#/recommendations` | 推荐列表 | `GET /api/recommendations`；只显示头像、名字、摘要、标签；没有名次或数字；未完成问卷显示引导；空态 / 错误重试 |
 | `#/rec/:candidate_id` | 推荐详情 | `GET /api/recommendations/{id}`；`reasons` 只渲染 `type` + `label`（「可能的共同点 / 可能的互补点」）+ `text`；「开始聊天」→ `POST /api/conversations` → `#/chat/{id}`；另有屏蔽 / 举报入口（便于验收购步骤 8） |
-| `#/chats` | 会话列表 | `GET /api/conversations?scope=active`；**完全按服务端顺序呈现**，不在前端重排；卡片 `opacity` 直接来自 `dynamics.opacity`（钳制在 0.20–1.00），好友卡固定 1.00；不隐藏低存在感卡片；轻量状态标签（好友置顶、等对方同意、未进入匹配、已撤回 · 暂停更新等）；每 2 秒轮询 |
-| `#/chat/:conversation_id` | 聊天 | 首屏 `GET /api/conversations/{id}` + `GET /messages?after_seq=0` + `GET /topics`；之后每 1.2 秒轮询 `GET /messages?after_seq=<已见最大 seq>` 与 card；按 `seq` 排序、按 `id` 去重合并；`POST /messages` 发送（Enter 发送 / Shift+Enter 换行，正文 1–2000 字）；同意开关（`PUT`/`DELETE /match-consent`）、好友申请/接受/婉拒/收回、隐藏/结束/恢复、屏蔽/举报（确认弹层）、话题填入、`切换为对方视角（演示）` |
+| `#/chats` | 会话列表 | `GET /api/conversations?scope=active`；**完全按服务端顺序呈现**，不在前端重排；卡片 `opacity` 直接来自 `dynamics.opacity`（钳制在 0.20–1.00），好友卡固定 1.00；不隐藏低存在感卡片；轻量状态标签（好友置顶、匹配中、你开启/对方关闭等）；每 2 秒轮询 |
+| `#/chat/:conversation_id` | 聊天 | 首屏 `GET /api/conversations/{id}` + `GET /messages?after_seq=0` + `GET /topics`；之后每 1.2 秒轮询 `GET /messages?after_seq=<已见最大 seq>` 与 card；按 `seq` 排序、按 `id` 去重合并；`POST /messages` 发送（Enter 发送 / Shift+Enter 换行，正文 1–2000 字）；账号级匹配开关（`PUT /api/me/matching-enabled`）、好友申请/接受/婉拒/收回、隐藏/结束/恢复、屏蔽/举报（确认弹层）、话题填入、`切换为对方视角（演示）` |
 | `#/contacts` | 通讯录 | `GET /api/contacts`；好友列表 + 发消息 |
 | `#/history` | 历史恢复 | `GET /api/conversations?scope=history`；显示已隐藏 / 已结束 + 最后消息；`POST /restore` 后可回会话列表；恢复屏不应用卡片淡化，保持可读 |
 | `#/me` | 我的 | 只读公开摘要（标签 + 一句话）、已答 / 跳过题数、关系预期（`open / friend_only / romance_only`，`PUT`）、「更想认识」相近↔互补滑块（`PUT /me/matching-preference`，只显示文字标签，不显示数值）、只读屏蔽列表（`GET /me/blocks`）、历史 / 问卷 / 管理员入口（is_admin）、退出登录 |
-| `#/admin` | 管理端 | 仅 `is_admin`；非管理员显示无权限页且不请求管理 API。`GET /api/admin/state`：逻辑日期、会话状态 / 同意 / 动态值（仅管理端）；运行本日结算 `POST /admin/settlement`；时间旅行 +1 天 `POST /admin/time-travel`（只改日期，不自动结算）→ 刷新；重置 `POST /admin/reset` → 回登录；最近 jobs 日志按 canonical outcome 五值展示标签、counts 与逐会话明细；页面顶部提供「打开算法调试台（宽屏）」入口（新标签） |
+| `#/admin` | 管理端 | 仅 `is_admin`；非管理员显示无权限页且不请求管理 API。`GET /api/admin/state`：逻辑日期、会话状态 / 匹配开关 / 动态值（仅管理端）；运行本日结算 `POST /admin/settlement`；时间旅行 +1 天 `POST /admin/time-travel`（只改日期，不自动结算）→ 刷新；重置 `POST /admin/reset` → 回登录；最近 jobs 日志按 canonical outcome 五值展示标签、counts 与逐会话明细；页面顶部提供「打开算法调试台（宽屏）」入口（新标签） |
 | `/lab.html`（独立页面，非 hash 路由） | 算法调试台（v1.1） | 仅管理员：`/api/me` 判定 `is_admin` 后才请求 `/api/admin/lab/*`；五区：画像 / 匹配 / 会话 / 抽取 / 参数与维度；固定视口 + 内部滚动；未登录 401 / 非管理员 403 只显示提示 +「以林夏演示登录」+ 返回主应用，不渲染任何调试数据 |
 
 关于分页 / 状态：`#/` 会按登录与问卷状态落到 `#/login`、`#/onboarding` 或 `#/recommendations`；登录后未完成问卷也能浏览空页面，但推荐页只显示「先完成问卷」引导（不会请求推荐）；不存在的路由落到 `#/recommendations` / `#/login`。`#/admin` 对未登录跳登录，对已登录非管理员展示无权限页。
@@ -66,9 +66,9 @@ python v1/run.py
 - 路由切换 / 离开聊天时 `clearInterval`；页面不可见（`document.hidden`）时跳过 tick；401 → 回登录；聊天 403/404 → 提示并回会话列表。
 - 气泡渲染总是 `esc()`；发送成功后用返回的 `message` 立即合并（`seq` 由服务端生成），下一次轮询不会重复。
 
-### 3. 同意 / 撤回 / 好友 / 可见性 / 安全
+### 3. 匹配开关 / 好友 / 可见性 / 安全
 
-- 同意：`PUT /conversations/{id}/match-consent`（同意 / 重新同意）、`DELETE ...`（撤回，先弹确认）；撤回文案明确「只停止后续更新，已有画像证据保留，普通聊天照常」。`ConsentView.frozen` 只随撤回，`block` 不动它。
+- 匹配：账号级开关 `PUT /api/me/matching-enabled`（默认开启，可随时关闭/开启），聊天页与「我的」均可切换；文案说明只更新开启者自己的画像、会话动态需要双方都开启、重新开启会补算结算窗口内关闭期间的消息、普通聊天照常。旧 `PUT/DELETE /conversations/{id}/match-consent` 仅作兼容别名。
 - 好友：`friend_state` 为 `none / pending_out / pending_in / friends` 时分别显示「加好友 / 收回邀请 / 接受 · 婉拒 / 好友 · 置顶不淡化」。
 - 隐藏 / 结束：非好友可点，先确认；成功后跳 `#/history`（可在那里恢复）；好友时按钮 `disabled` 并显示原因，服务端若返回 409（`invalid_state_transition`）仍会刷新 card 并 toast 服务端中文提示；`restore` 幂等。
 - 屏蔽 / 举报：确认弹层；`POST /api/blocks {target_user_id}` 后推荐与匹配入口排除，会话与消息保留、仍可聊天；`POST /api/reports {target_user_id, conversation_id?, reason_code, reason_text?}`，不影响聊天。屏蔽只影响推荐 / gate；`GET /me/blocks` 只读，无解除入口。
@@ -88,9 +88,9 @@ python v1/run.py
 
 ### 6. 管理端的 outcome 日志
 
-- canonical 五值：`processed`（已处理）/ `skipped_no_messages`（无新消息 · 跳过）/ `skipped_not_effective`（未双方同意 · 不抽取）/ `frozen`（已撤回 · 冻结）/ `failed`（处理失败）；样式类 `outcome-chip--<code>` 与 `views.js → OUTCOME_LABELS` 一致。
+- canonical 五值：`processed`（已处理）/ `skipped_no_messages`（无新消息 · 跳过）/ `skipped_not_effective`（未开启匹配 · 不抽取）/ `frozen`（冻结 · 不更新）/ `failed`（处理失败）；样式类 `outcome-chip--<code>` 与 `views.js → OUTCOME_LABELS` 一致。
 - 每个 job 显示：id / job_type（如 `daily_settlement`）/ day / status / 完成时间；五个 count chip —— 后端最终形状（QA #2 修复后）在 `counts` **顶层**直接给 canonical 五值（0 值补齐）并保留 `counts.outcome_totals` 同值别名，另有 `counts.conversations_total`，内部引擎诊断移入 `counts.diagnostics`（`settled` / `skipped_no_consent` 等不再出现在顶层）。前端 `countsFor()` 优先读取 `outcome_totals`，缺失键回退顶层；因此最终形状与早期形状都能正确显示（双兼容，无需再改前端）；逐会话 outcome 行：`conversation_id` + 参与者名（由 admin state 的 `users` / `conversations` 映射）、consent_effective、message_count、observations_written、dynamics_updated、dynamics_frozen。算法返回的自由文本 `note`（英文内部说明，可能含内部术语）**不在前端渲染**，避免把内部措辞带进验收页面。
-- 页面顶部固定 callout：「**未同意不抽取；撤回后停止更新，但已有派生保留。**」；会话表显示 states、consent（effective / frozen / statuses / effective_since）、friend_state 与 dynamics（presence / opacity / state / computed_for_date）——这些数字只在 `#/admin` 出现。
+- 页面顶部固定 callout：「**未开启匹配不抽取；关闭后停止更新，重新开启会补算窗口内关闭期间的消息，已有派生保留。**」；会话表显示 states、匹配开关（effective / statuses）、friend_state 与 dynamics（presence / opacity / state / computed_for_date）——这些数字只在 `#/admin` 出现。
 - 时间旅行只 +1 天（UTC 日期计算，避免本地时区问题），不自动结算；结算与时间旅行后都重新拉取 `/api/me` 与 `/api/admin/state`。重置成功后清空本地状态回登录页。
 
 ## v1.1 · 固定面板与内部滚动（Lead 改动的复核结果）
@@ -119,7 +119,7 @@ python v1/run.py
 **五区内容**（hash 分区：`#profile` / `#match` / `#conversations` / `#extract` / `#params`；切换分区回顶）：
 1. **画像**：用户下拉（`/lab/users`）；展示 `public_summary`（标签+一句）、关系预期、matching preference 原始值、coverage / mean_confidence / profile_confidence（数值+进度条）、问卷完成情况、`settled_days`；原始答案表按 `question_id` 升序（题号/答案/记录时间）；维度表 `key / 中文 label / family / layer / value / confidence / n_obs / updated_day`（value/confidence 进度条 + 原始数值），支持按 **family 过滤**；空画像/空答案/空标签均有空态；加载/错误可重试。
 2. **匹配**：viewer 下拉 +「刷新调试」；`plan` 参数（`requested_n / user_confidence / explore_ratio / exploit_slots / explore_slots`）与 `plan.items` 顺序（`#1..#n`、mode、score/c/k/pi、gate_reasons code 标签）；候选表：**候选 / gate / rank·mode / in_plan / C / K / S / π / 原因数**，包含全部候选（gate 失败、通过未入 plan、`not_in_plan`、`no_profile` 都可见；`in_plan` 列下方直接显示排除原因中文）；点击行展开：基本信息和 gate、**score 全字段**（`c_raw / c_values / c_traits / k_raw / complement_terms` 等全部键）与 `reasons`（分类 + 文本）。按 Lead 裁决的最终形状：`gate.reasons` 为 `[{code,label}]` 对象数组（并兼容旧字符串）、`score.gate_reasons` / `plan.items[].gate_reasons` 为 code 字符串数组，配合 `meta.gate_reason_labels` 显示中文；未覆盖的 code 原样显示；`excluded_reason` 为 code 字符串并翻译显示。顶部固定提示「内部数值仅管理员调试，不出现在用户端」。
-3. **会话**：会话下拉（全部会话，含未生效）；`conversation / consent（effective、effective_since、frozen、statuses 逐用户 granted_at/revoked_at）/ friend_state / states`；**dynamics.stored 与 card 对照表**（presence、opacity、order_key、computed_for_date、is_frozen/frozen_at、a7、l7、mutual_score、last_message_day、silent_days、recency_score、grace_active、created_day；stored=null 时显示明确提示，card 仍展示默认规则），并附 stored/card 原始 JSON 折叠；`features` 表（日期 / status / message_count / behavior_score / quality_score / extraction_ok / observations 数；可展开 `observations` / `behavior` / `conversation_state`，另有 `topics` / `extraction_errors` / extraction_present 等）；消息表（seq / 发件人 / 时间 / eligible / 正文）放在 `.lab-msg-scroll` 固定最大高度内滚动，显示 `message_total` 与 `messages_truncated`。
+3. **会话**：会话下拉（全部会话，含双方关闭匹配）；`conversation / consent（effective、effective_since、statuses 逐用户开关状态）/ friend_state / states`；**dynamics.stored 与 card 对照表**（presence、opacity、order_key、computed_for_date、is_frozen/frozen_at、a7、l7、mutual_score、last_message_day、silent_days、recency_score、grace_active、created_day；stored=null 时显示明确提示，card 仍展示默认规则），并附 stored/card 原始 JSON 折叠；`features` 表（日期 / status / message_count / behavior_score / quality_score / extraction_ok / observations 数；可展开 `observations` / `behavior` / `conversation_state`，另有 `topics` / `extraction_errors` / extraction_present 等）；消息表（seq / 发件人 / 时间 / eligible / 正文）放在 `.lab-msg-scroll` 固定最大高度内滚动，显示 `message_total` 与 `messages_truncated`。
 4. **抽取**：会话下拉 + 日期输入（默认 **T−1**，因为结算窗口是 T−7..T−1；`meta.logical_date` 为 T）；点击「运行抽取预览」→ `POST /api/admin/lab/extract {conversation_id, day}`；展示 `eligible`、`reason`（`conversation_not_effective` / `day_outside_window` / `no_eligible_messages` 中文+code）、`provider`、`message_count`、`message_ids` 数、`validation`（ok + errors）、`persisted:false` 与「**不落库**」说明；raw JSON 放在可滚动 `<pre id="lab-extract-raw">` 中并带「复制 raw JSON」（Clipboard API + textarea 兜底；raw=null 时按钮禁用）。ineligible 时显示 `raw = null` / `validation = null`，不显示误导性成功文案；错误（如 422 day 非法）可重试。
 5. **参数与维度**：`meta.engine / logical_date / question_count`；`meta.config` 全量键值表（含常用参数中文说明）；`outcome_values`（canonical 五值 + 中文标签）；`gate_reason_labels` 表；`dimensions` 注册表（key / 中文 label / family / layer / explainable / complement，支持 family 过滤，显示计数）。
 
@@ -131,7 +131,7 @@ python v1/run.py
 node v1/web/qa/selftest.js
 ```
 
-当前结果：**403 passed, 0 failed**（`ALL CHECKS PASSED`）。所有 JS（`api.js`、`router.js`、`views.js`、`app.js`、`lab.js`）也用 `node --check` 通过。
+当前结果：**413 passed, 0 failed**（`ALL CHECKS PASSED`）。所有 JS（`api.js`、`router.js`、`views.js`、`app.js`、`lab.js`）也用 `node --check` 通过。
 
 覆盖（14 组）：`api.js` 全部 40+ 端点的路径 / 方法 / JSON body / `credentials: 'same-origin'` / 无 Bearer / 错误规范化（409/403/500/网络失败/空响应）；`router.js` 解析、守卫、`addDays`（跨月跨年闰年）；`views.js` 转义、头像安全 URL、时间/透明度/标签/文案 helpers；登录、问卷五类题型与 payload 校验、推荐/详情、会话列表（**保持服务端顺序、opacity 逐卡、好友 1.00、地板 0.20、低存在感仍在**）、聊天（消息按 seq 排序、去重、转义、气泡无 opacity、好友禁用隐藏/结束及原因、同意/撤回/好友 pending/隐藏/结束/已结束 composer 禁用、话题）、通讯录/历史/我的（只读、滑块无数值、管理员入口）、管理端（逻辑日期、五类 outcome + counts、callout、管理员专属动态值、非管理员无权限页）、弹层、静态红线（无外网 URL / 无 inline script / 无外部字体图片 / 无 inline event handler / CSS 气泡 opacity 固定 / 仅 api.js 发起 fetch / 全部 `data-action` 有 handler / 表单与 input 接线 / 轮询间隔与 after_seq / 禁出字段与敏感词扫描 / 无旧 outcome 码残留）；**第 13 组主应用固定面板**：`html/body`、`.app`、`.app-frame`、`.page`、`.topbar`、`.tabbar`、`.chat-composer`、`.sheet`、`.toast-root` 的固定/滚动断言，桌面 430×min(880,100dvh−48)、无 560px 小视口裁剪、登录/问卷内滚修复、`mainEl/scrollY/setScrollY` 与路由回顶/聊天滚底/气泡 opacity 1；**第 14 组算法调试台**：lab API 13 个调用路径/方法/body/凭据断言与 10 类禁止公开端点断言、401/403/422/网络错误、hash 路由与 `prevDay`、`orderCandidates`、gate reasons 对象/字符串兼容与未覆盖 code 回退、auth/header/登录/无权限/错误提示（不渲染数据）、画像/匹配/会话/抽取/参数与维度五区模板（含真实最终形状 fixtures）、XSS 转义、raw JSON `<pre>` 与复制按钮、固定视口 CSS 断言、无外网/无 inline script/无 inline handler。
 
@@ -140,10 +140,10 @@ node v1/web/qa/selftest.js
 ## 演示路径（对应 CONTRACT §7.2 验收剧本）
 
 1. `http://127.0.0.1:8000/` → 点 **林夏** 一键登录 → 推荐列表看到候选（顾青柠、白露、温以宁、江晚、陈予安），页面没有分数 / 百分比 / 原始回答。
-2. 打开 **顾青柠** → 详情显示「可能的共同点 / 可能的互补点」理由 → 开始聊天 → 进入 `#/chat/c_lin_gu`（不要求先同意）。
-3. 林夏打开「同意用于匹配」（单方，未生效）→ 发消息；在另一个无痕窗口 / 浏览器用 **顾青柠** 一键登录并同意 → 回到林夏窗口，1.2 秒内看到对方同意状态与消息。也可在聊天页点「切换为对方视角（演示）」走同一路径（仅种子账号可用）。
-4. 顾青柠（或林夏）撤回同意 → 聊天照常；若该会话已有 dynamics，卡片冻结并保留；再次同意后只处理新消息。
-5. 林夏 `#/chats`：周屿高存在感在前、苏小满更淡但仍在、许青禾好友置顶且不淡化、陆澈单方同意为默认不淡化；进入任一会话，聊天气泡不淡化。
+2. 打开 **顾青柠** → 详情显示「可能的共同点 / 可能的互补点」理由 → 开始聊天 → 进入 `#/chat/c_lin_gu`（匹配默认双方开启，可直接聊）。
+3. 林夏在聊天页或「我的」关闭/开启匹配（账号级）→ 状态即时反映到所有会话；关闭时自己的画像不更新，会话动态仅在双方都开启时更新。另一个无痕窗口 / 浏览器用 **顾青柠** 一键登录可看到对方开关状态；1.2 秒内看到新消息。也可在聊天页点「切换为对方视角（演示）」走同一路径（仅种子账号可用）。
+4. 重新开启匹配后到管理页运行结算：结算窗口内关闭期间的消息会被补算；已有画像证据/日特征保留。
+5. 林夏 `#/chats`：周屿高存在感在前、苏小满更淡但仍在、许青禾好友置顶且不淡化、陆澈为普通 active 动态；进入任一会话，聊天气泡不淡化。
 6. 好友：与任意推荐对象开始聊天 → 发起好友申请 → 对方账号接受 → 通讯录出现；会话置顶不淡化、从推荐移除；好友会话隐藏 / 结束按钮禁用并说明原因（服务端 409 同样优雅提示）。
 7. 任一会话：隐藏 → 主列表消失 → 历史恢复出现 → 恢复回主列表；结束同理。
 8. 推荐详情或聊天里屏蔽某候选 → 推荐列表刷新后该人消失；会话仍可打开、可发消息；「我的 › 已屏蔽」只读。
@@ -151,7 +151,7 @@ node v1/web/qa/selftest.js
 10. 用林夏进 `#/admin`：查看逻辑日期与 jobs；点「运行本日结算」可重复运行（幂等，看新 job 的 counts / outcomes）；点「时间旅行 +1 天」后再点「运行本日结算」，回会话列表看低存在感卡片更淡；「重置演示数据」→ 回登录页。
 11. 登录页「注册新账号」→ 问卷 11 题（可跳过）→ 我的只读画像 → 推荐 → 开聊；没有修改画像入口。
 12. 全局：页面与静态文案不出现分数 / 百分比 / 原始回答；字号与布局 390px 优先，桌面为居中 430px 固定面板（高度 min(880, 视口−48)，仅 `#main` 内滚，body 不滚动）；长登录页/问卷可内滚，header/tabbar/聊天 composer 固定，弹层可滚。
-13. **算法调试台**：林夏登录后在 `#/admin` 顶部点「打开算法调试台（宽屏）」（新标签 `/lab.html`）；首次未登录点「以林夏演示登录」后自动 reload。依次看五区：画像（林夏 10 条原始答案/26 条维度/进度条 + family 过滤）→ 匹配（plan 顺序、候选表点击 `顾青柠` 展开 score 全字段与 reasons；`许青禾` 显示已是好友/已有会话；`白露` 等显示未进入 plan 原因）→ 会话（`c_lin_zhou`：consent / stored vs card / A7·L7·mutual·recency·silent·grace / 展开 features / 消息 eligible；`c_lin_lu` 的 stored=null）→ 抽取（选 `c_lin_zhou`，日期保持默认 T−1 → 运行，eligible=true/local/raw JSON/复制；改成 T → `day_outside_window`，raw=null 且复制禁用）→ 参数与维度（config 参数表、41 维度、gate 标签、canonical outcomes）。非管理员/未登录只显示提示与演示登录，不显示任何调试数据。
+13. **算法调试台**：林夏登录后在 `#/admin` 顶部点「打开算法调试台（宽屏）」（新标签 `/lab.html`）；首次未登录点「以林夏演示登录」后自动 reload。依次看五区：画像（林夏 10 条原始答案/26 条维度/进度条 + family 过滤）→ 匹配（plan 顺序、候选表点击 `顾青柠` 展开 score 全字段与 reasons；`许青禾` 显示已是好友/已有会话；`白露` 等显示未进入 plan 原因）→ 会话（`c_lin_zhou`：consent / stored vs card / A7·L7·mutual·recency·silent·grace / 展开 features / 消息 eligible；`c_lin_lu` 也有 stored dynamics）→ 抽取（选 `c_lin_zhou`，日期保持默认 T−1 → 运行，eligible=true/local/raw JSON/复制；改成 T → `day_outside_window`，raw=null 且复制禁用）→ 参数与维度（config 参数表、41 维度、gate 标签、canonical outcomes）。非管理员/未登录只显示提示与演示登录，不显示任何调试数据。
 
 ## 已知限制 / 说明
 

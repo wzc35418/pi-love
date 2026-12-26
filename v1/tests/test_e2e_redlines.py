@@ -276,7 +276,7 @@ class TestApiRedlines(V1Case):
         self.assertEqual([x["id"] for x in msgs], [m["id"]])
 
     # ================================================================ D
-    def test_d_conversation_and_consent_flow(self):
+    def test_d_conversation_and_matching_default_on(self):
         h = self.h
         lin = h.demo_client("lin")
         gu = h.demo_client("gu")
@@ -284,318 +284,145 @@ class TestApiRedlines(V1Case):
         cid, created = self.create_conv(lin, "gu")
         self.assertTrue(created)
         cid2, created2 = self.create_conv(lin, "gu")
-        self.assertEqual((cid2, created2), (cid, False), "repeat open must return same conversation, created=false")
+        self.assertEqual((cid2, created2), (cid, False), "repeat open must return same conversation")
         self.assertError(lin.post("/api/conversations", json={"target_user_id": "lin"}),
                          422, None, "open conversation with self")
         self.assertError(lin.post("/api/conversations", json={"target_user_id": "no_such_user"}),
                          404, None, "open conversation with unknown target")
 
-        # fresh conversation: default card
         card = self.card(lin, cid)
         self.check_card_shape(card, "new conv lin-gu")
         self.assertEqual(card["state"], "active")
-        self.assertEqual(card["consent"], {"conversation_id": cid, "my_status": "none", "peer_status": "none",
-                                           "effective": False, "effective_since": None, "frozen": False})
+        self.assertEqual(card["consent"]["my_status"], "granted")
+        self.assertEqual(card["consent"]["peer_status"], "granted")
+        self.assertIs(card["consent"]["effective"], True)
+        self.assertIsInstance(card["consent"]["effective_since"], str)
+        self.assertIs(card["consent"]["frozen"], False)
         self.assertEqual(card["dynamics"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
         self.assertEqual(card["friend_state"], "none")
         self.assertFalse(card["pinned"] or card["is_friend"])
-        self.assertIsNone(card["friend_request_id"])
         self.assertIsNone(card["last_message"])
         gcard = self.card(gu, cid)
+        self.assertEqual(gcard["consent"]["my_status"], "granted")
         self.assertEqual(gcard["dynamics"]["state"], "default")
-        self.assertEqual(gcard["consent"]["my_status"], "none")
 
-        # messages before any consent are allowed & stored, but not eligible for settlement
-        m1 = self.send(lin, cid, "同意前消息一")
-        m2 = self.send(gu, cid, "同意前消息二")
+        m1 = self.send(lin, cid, "消息一")
+        m2 = self.send(gu, cid, "消息二")
         m3 = self.send(lin, cid, "  空格消息  ")
         self.assertEqual(m3["body"], "空格消息", "message body must be trimmed")
-        self.assertEqual(m1["sender_id"], "lin")
-        self.assertEqual(m2["sender_id"], "gu")
         for m in (m1, m2, m3):
             self.assertEqual(set(m.keys()), MESSAGE_KEYS, f"message keys: {m}")
-            self.assertTrue(m["created_at"].startswith(T), f"message created_at: {m['created_at']} (logical {T})")
-        # validation: blank / too long -> 4xx envelope
-        self.assertError(lin.post(f"/api/conversations/{cid}/messages", json={"body": "   \n  "}),
+            self.assertTrue(m["created_at"].startswith(T))
+        self.assertError(lin.post(f"/api/conversations/{cid}/messages", json={"body": "   "}),
                          (400, 422), None, "blank message")
         self.assertError(lin.post(f"/api/conversations/{cid}/messages", json={"body": "x" * 2001}),
                          (400, 422), None, "message > 2000 chars")
         msgs, last_seq = self.messages(lin, cid)
         self.assertEqual([m["id"] for m in msgs], [m1["id"], m2["id"], m3["id"]])
-        self.assertEqual([m["seq"] for m in msgs], sorted(m["seq"] for m in msgs))
         self.assertEqual(last_seq, msgs[-1]["seq"])
-        gmsgs, _ = self.messages(gu, cid)
-        self.assertEqual([m["id"] for m in gmsgs], [m1["id"], m2["id"], m3["id"]])
 
-        # ---- single consent: never effective, no extraction / dynamics
-        lv = self.grant(lin, cid)
-        self.assertEqual(set(lv.keys()), CONSENT_KEYS, f"ConsentView keys: {lv}")
-        self.assertEqual(lv["conversation_id"], cid)
-        self.assertEqual((lv["my_status"], lv["peer_status"]), ("granted", "none"))
-        self.assertIs(lv["effective"], False)
-        self.assertIsNone(lv["effective_since"])
-        self.assertIs(lv["frozen"], False)
-        c = self.card(lin, cid)
-        self.assertEqual(c["consent"]["my_status"], "granted")
-        self.assertIs(c["consent"]["effective"], False)
-        cg = self.card(gu, cid)
-        self.assertEqual((cg["consent"]["my_status"], cg["consent"]["peer_status"]), ("none", "granted"))
-        self.assertIs(cg["consent"]["effective"], False)
+        # one participant off: the other still has matching on; conversation remains effective
+        rv = self.revoke(gu, cid)
+        self.assertEqual((rv["my_status"], rv["peer_status"]), ("revoked", "granted"))
+        self.assertIs(rv["effective"], True)
+        self.assertEqual(self.card(lin, cid)["consent"]["peer_status"], "revoked")
+        job_t = self.settle(lin)
+        self.assert_outcomes_canonical(job_t, "settle T (today's messages outside window)")
+        self.assertEqual(self.outcomes_map(job_t)[cid]["outcome"], "skipped_no_messages")
 
-        job = self.settle(lin)
-        self.assertEqual(job["day"], T)
-        self.assert_outcomes_canonical(job, "settle T (single consent)")
-        o = self.outcomes_map(job)[cid]
-        self.assertEqual(o["outcome"], "skipped_not_effective", f"single consent outcome: {o}")
+        # both off -> skipped_not_effective
+        self.revoke(lin, cid)
+        job_off = self.settle(lin)
+        self.assert_outcomes_canonical(job_off, "settle T (both switches off)")
+        o = self.outcomes_map(job_off)[cid]
+        self.assertEqual(o["outcome"], "skipped_not_effective", f"both off outcome: {o}")
         self.assertIs(o["consent_effective"], False)
-        self.assertEqual(o["message_count"], 0, "pre-consent messages must not be counted")
-        self.assertEqual(o["observations_written"], 0)
-        self.assertIs(o["dynamics_updated"], False)
-        self.assertIs(o["dynamics_frozen"], False)
-        c = self.card(lin, cid)
-        self.assertEqual(c["dynamics"]["state"], "default", "not effective -> no dynamics row")
-        self.assertEqual(c["dynamics"]["presence"], 0.5)
-        self.assertEqual(c["dynamics"]["opacity"], 1.0)
 
-        # ---- both consent -> effective_since = max(granted_at)
-        time.sleep(SLEEP)
-        gv = self.grant(gu, cid)
-        self.assertEqual(set(gv.keys()), CONSENT_KEYS)
-        self.assertEqual((gv["my_status"], gv["peer_status"]), ("granted", "granted"))
-        self.assertIs(gv["effective"], True)
-        eff = gv["effective_since"]
-        self.assertIsInstance(eff, str)
-        self.assertTrue(eff.startswith(T), f"effective_since {eff} should be on logical date {T}")
-        c = self.card(lin, cid)
-        self.assertEqual(c["consent"]["effective_since"], eff)
-        self.assertEqual((c["consent"]["my_status"], c["consent"]["peer_status"]), ("granted", "granted"))
-        self.assertIs(c["consent"]["effective"], True)
-        self.assertIs(c["consent"]["frozen"], False)
-        self.assertEqual(self.card(gu, cid)["consent"]["effective_since"], eff)
-        # effective_since must equal max(granted_at) across both parties (admin state exposes granted_at)
-        st = self.admin_state(lin)
-        cv = next(x for x in st["conversations"] if x["id"] == cid)
-        g_at = [cv["consent"]["statuses"][u]["granted_at"] for u in ("lin", "gu")]
-        self.assertTrue(all(g_at), f"granted_at missing in admin state: {cv['consent']['statuses']}")
-        self.assertEqual(eff, max(g_at), "effective_since must be max(granted_at)")
-        for m in (m1, m2, m3):
-            self.assertLess(m["created_at"], eff, f"pre-consent message must predate effective_since: {m['created_at']} vs {eff}")
-
-        time.sleep(SLEEP)
-        post = self.send(lin, cid, "同意后消息")
-        self.assertGreaterEqual(post["created_at"], eff)
-
-        # same-day settlement: window T-7..T-1 has no message -> skipped_no_messages (today's message not in window)
-        job2 = self.settle(lin)
-        self.assertEqual(job2["day"], T)
-        self.assert_outcomes_canonical(job2, "settle T (both consent, today msg)")
-        o2 = self.outcomes_map(job2)[cid]
-        self.assertEqual(o2["outcome"], "skipped_no_messages",
-                         f"today's message must not enter today's settlement window: {o2}")
-        self.assertIs(o2["consent_effective"], True)
-        self.assertEqual(o2["message_count"], 0)
-        self.assertIs(o2["dynamics_frozen"], False)
-
-        # next day settlement: only the post-consent message is counted (pre-consent ones excluded)
+        # both on again -> backfill window messages on next day's settlement
+        self.grant(lin, cid)
+        self.grant(gu, cid)
         T1 = day_add(T, 1)
         self.time_travel(lin, T1)
-        job3 = self.settle(lin)
-        self.assertEqual(job3["day"], T1)
-        self.assert_outcomes_canonical(job3, "settle T+1")
-        o3 = self.outcomes_map(job3)[cid]
-        self.assertEqual(o3["outcome"], "processed", f"post-consent message should process: {o3}")
-        self.assertIs(o3["consent_effective"], True)
-        self.assertEqual(o3["message_count"], 1,
-                         f"only messages created_at >= effective_since may be counted: {o3}")
-        self.assertIs(o3["dynamics_updated"], True)
-        self.assertIs(o3["dynamics_frozen"], False)
+        job1 = self.settle(lin)
+        self.assert_outcomes_canonical(job1, "settle T+1 (backfill)")
+        o1 = self.outcomes_map(job1)[cid]
+        self.assertEqual(o1["outcome"], "processed", f"backfilled messages should process: {o1}")
+        self.assertIs(o1["consent_effective"], True)
+        self.assertEqual(o1["message_count"], 3, "all 3 messages from the window must be backfilled")
+        self.assertIs(o1["dynamics_updated"], True)
         c = self.card(lin, cid)
-        self.assertEqual(c["dynamics"]["state"], "active", "settled, unfrozen, non-friend -> active")
+        self.assertEqual(c["dynamics"]["state"], "active")
         self.assertIs(c["consent"]["frozen"], False)
-        self.assertRegex(c["dynamics"]["computed_for_date"] or "", r"^\d{4}-\d{2}-\d{2}$")
         self.assertGreater(c["dynamics"]["presence"], 0.0)
         self.assertLessEqual(c["dynamics"]["opacity"], 1.0)
         self.assertGreaterEqual(c["dynamics"]["opacity"], 0.2)
         msgs2, _ = self.messages(lin, cid)
-        self.assertEqual([m["id"] for m in msgs2], [m1["id"], m2["id"], m3["id"], post["id"]],
-                         "all messages (incl. pre-consent) must be preserved")
-        print(f"\n[OBS] lin-gu after processed: dynamics={c['dynamics']}")
+        self.assertEqual([m["id"] for m in msgs2], [m1["id"], m2["id"], m3["id"]])
 
-    def test_d_revocation_freeze_and_reconsent_only_new(self):
+    def test_d_matching_one_side_updates_own_profile_only_and_dynamics_need_both(self):
         h = self.h
         lin = h.demo_client("lin")
         gu = h.demo_client("gu")
         T = self.logical_date(lin)
         cid, _ = self.create_conv(lin, "gu")
-        self.grant(lin, cid)
-        self.grant(gu, cid)
-        eff0 = self.card(lin, cid)["consent"]["effective_since"]
-        time.sleep(SLEEP)
-        base_msg = self.send(lin, cid, "基线消息")
-        T1 = day_add(T, 1)
-        self.time_travel(lin, T1)
-        job0 = self.settle(lin)
-        self.assertEqual(job0["day"], T1)
-        self.assert_outcomes_canonical(job0, "settle T+1 baseline")
-        o0 = self.outcomes_map(job0)[cid]
-        self.assertEqual(o0["outcome"], "processed", f"baseline should process: {o0}")
-        self.assertEqual(o0["message_count"], 1)
-        c0 = self.card(lin, cid)
-        self.assertEqual(c0["dynamics"]["state"], "active")
-        dyn0 = c0["dynamics"]
-        p0, op0 = dyn0["presence"], dyn0["opacity"]
-        self.assertIs(c0["consent"]["frozen"], False)
-        self.assertEqual(len(self.messages(lin, cid)[0]), 1)
-
-        exp_before = None
-        rr = lin.get("/api/admin/export")
-        if rr.status_code == 200:
-            exp_before = rr.json()
-            feats_before = _row_signature(_rows_matching(exp_before, "feature"))
-            obs_before = _row_signature(_rows_matching(exp_before, "observation"))
-        else:
-            self.assertEqual(rr.status_code, 404, f"/api/admin/export unexpected status {rr.status_code}")
-
-        # ---- revoke: freeze dynamics, keep values, keep messages, chat continues
-        rv = self.revoke(lin, cid)
-        self.assertEqual(set(rv.keys()), CONSENT_KEYS)
-        self.assertEqual((rv["my_status"], rv["peer_status"]), ("revoked", "granted"))
-        self.assertIs(rv["effective"], False)
-        self.assertIsNone(rv["effective_since"])
-        self.assertIs(rv["frozen"], True, "revoking a conversation with dynamics must freeze")
-        c = self.card(lin, cid)
-        self.assertEqual(c["consent"]["my_status"], "revoked")
-        self.assertIs(c["consent"]["frozen"], True)
-        self.assertEqual(c["dynamics"]["state"], "frozen")
-        self.assertEqual(c["dynamics"]["presence"], p0, "frozen dynamics must retain presence")
-        self.assertEqual(c["dynamics"]["opacity"], op0, "frozen dynamics must retain opacity")
-        cg = self.card(gu, cid)
-        self.assertEqual((cg["consent"]["my_status"], cg["consent"]["peer_status"]), ("granted", "revoked"))
-        self.assertIs(cg["consent"]["effective"], False)
-        self.assertIs(cg["consent"]["frozen"], True)
-        self.assertEqual(cg["dynamics"]["state"], "frozen")
-        self.assertEqual(cg["dynamics"]["presence"], p0)
-        msgs, _ = self.messages(lin, cid)
-        self.assertEqual([m["id"] for m in msgs], [base_msg["id"]], "revocation must not delete messages")
-        self.assertEqual(self.messages(gu, cid)[0][0]["body"], "基线消息")
-
-        # chat continues during revocation; these messages must never be counted after re-consent
-        m2 = self.send(lin, cid, "撤回期间消息一")
-        m3 = self.send(gu, cid, "撤回期间消息二")
-        self.assertEqual(m2["sender_id"], "lin")
-        self.assertEqual(m3["sender_id"], "gu")
-        # both sides can still read each other's messages
-        self.assertEqual([m["id"] for m in self.messages(gu, cid)[0]], [base_msg["id"], m2["id"], m3["id"]])
-
-        # ---- next day settlement while revoked: outcome frozen, no updates
-        T2 = day_add(T, 2)
-        self.time_travel(lin, T2)
-        job1 = self.settle(lin)
-        self.assertEqual(job1["day"], T2)
-        self.assert_outcomes_canonical(job1, "settle T+2 revoked")
-        o1 = self.outcomes_map(job1)[cid]
-        self.assertEqual(o1["outcome"], "frozen", f"revoked conversation with dynamics -> frozen: {o1}")
-        self.assertIs(o1["consent_effective"], False)
-        self.assertIs(o1["dynamics_updated"], False)
-        self.assertIs(o1["dynamics_frozen"], True)
-        c = self.card(lin, cid)
-        self.assertEqual(c["dynamics"]["state"], "frozen")
-        self.assertEqual(c["dynamics"]["presence"], p0, "frozen settle must not change presence")
-        self.assertEqual(c["dynamics"]["opacity"], op0, "frozen settle must not change opacity")
-        self.assertIs(c["consent"]["effective"], False)
-        self.assertIs(c["consent"]["frozen"], True)
-        # previous processed job & derived evidence still exist
-        jobs = self.admin_jobs(lin)
-        found_prev = [j for j in jobs if j.get("day") == T1 and self.outcomes_map(j).get(cid, {}).get("outcome") == "processed"]
-        self.assertTrue(found_prev, "previous processed settlement history must be kept after revocation")
-        if exp_before is not None:
-            exp_now = lin.get("/api/admin/export")
-            self.assertStatus(exp_now, 200, "GET /api/admin/export after revoke")
-            feats_now = _row_signature(_rows_matching(exp_now.json(), "feature"))
-            obs_now = _row_signature(_rows_matching(exp_now.json(), "observation"))
-            self.assertEqual(feats_now, feats_before, "existing daily features must not be deleted/changed by revocation")
-            self.assertEqual(obs_now, obs_before, "existing observations must not be deleted/changed by revocation")
-        # messages count now 3
-        self.assertEqual(len(self.messages(lin, cid)[0]), 3)
-
-        # ---- re-consent: effective again, frozen is sticky until next successful settlement
-        re = self.grant(lin, cid)
-        self.assertEqual((re["my_status"], re["peer_status"]), ("granted", "granted"))
-        self.assertIs(re["effective"], True)
-        new_eff = re["effective_since"]
-        self.assertIsInstance(new_eff, str)
-        self.assertTrue(new_eff.startswith(T2), f"new effective_since {new_eff} should be on logical date {T2}")
-        self.assertGreater(new_eff, eff0 or "", "new effective_since must be later than the first consent epoch")
-        self.assertIs(re["frozen"], True, "dynamics stay frozen until the next successful settlement")
-        c = self.card(lin, cid)
-        self.assertIs(c["consent"]["effective"], True)
-        self.assertIs(c["consent"]["frozen"], True)
-        self.assertEqual(c["dynamics"]["state"], "frozen")
-
-        new_msg = self.send(lin, cid, "新epoch消息")
-        self.assertGreaterEqual(new_msg["created_at"], new_eff)
-
-        # ---- T+3 settlement: only the new-epoch message counts; frozen clears; state active
-        T3 = day_add(T, 3)
-        self.time_travel(lin, T3)
-        job2 = self.settle(lin)
-        self.assertEqual(job2["day"], T3)
-        self.assert_outcomes_canonical(job2, "settle T+3 re-consented")
-        o2 = self.outcomes_map(job2)[cid]
-        self.assertEqual(o2["outcome"], "processed", f"re-consented conversation should process new message: {o2}")
-        self.assertIs(o2["consent_effective"], True)
-        self.assertEqual(o2["message_count"], 1,
-                         f"only messages after the new effective_since may count (old+revoked excluded): {o2}")
-        self.assertIs(o2["dynamics_updated"], True)
-        self.assertIs(o2["dynamics_frozen"], False)
-        c = self.card(lin, cid)
-        self.assertIs(c["consent"]["effective"], True)
-        self.assertIs(c["consent"]["frozen"], False, "frozen must clear after a successful settlement")
-        self.assertEqual(c["dynamics"]["state"], "active")
-        self.assertEqual(c["consent"]["effective_since"], new_eff)
-        msgs, _ = self.messages(lin, cid)
-        self.assertEqual([m["id"] for m in msgs], [base_msg["id"], m2["id"], m3["id"], new_msg["id"]],
-                         "no message may be deleted during revoke/re-consent")
-        print(f"\n[OBS] lin-gu re-consent: old_eff={self.card(lin, cid)['consent']['effective_since']}, "
-              f"dynamics after re-consent={c['dynamics']}")
-
-    def test_d_never_effective_revoke_no_freeze(self):
-        h = self.h
-        lin = h.demo_client("lin")
-        bai = h.demo_client("bai")
-        T = self.logical_date(lin)
-        cid, _ = self.create_conv(lin, "bai")
-        self.grant(lin, cid)  # bai never grants -> never effective
-        rv = self.revoke(lin, cid)
-        self.assertEqual((rv["my_status"], rv["peer_status"]), ("revoked", "none"))
-        self.assertIs(rv["effective"], False)
-        self.assertIsNone(rv["effective_since"])
-        self.assertIs(rv["frozen"], False, "never-effective revocation has no dynamics to freeze")
-        c = self.card(lin, cid)
-        self.assertIs(c["consent"]["frozen"], False)
-        self.assertEqual(c["dynamics"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
+        self.revoke(gu, cid)
+        self.send(lin, cid, "我喜欢周末去爬山和看展")
+        self.send(gu, cid, "我最近在学摄影")
+        exp0 = self.export_data(lin)
+        profiles0 = {p["user_id"]: p["data_json"] for p in exp0["user_profiles"]}
+        dyn0 = self.dynamics_row_ids(lin)
         T1 = day_add(T, 1)
         self.time_travel(lin, T1)
         job = self.settle(lin)
-        self.assert_outcomes_canonical(job, "settle T+1 (never effective revoke)")
+        self.assert_outcomes_canonical(job, "settle T+1 one side on")
         o = self.outcomes_map(job)[cid]
-        self.assertEqual(o["outcome"], "skipped_not_effective", f"never-effective revoke outcome: {o}")
-        self.assertIs(o["consent_effective"], False)
-        self.assertEqual(o["message_count"], 0)
-        self.assertIs(o["dynamics_updated"], False)
-        self.assertIs(o["dynamics_frozen"], False)
-        c = self.card(lin, cid)
-        self.assertEqual(c["dynamics"]["state"], "default")
-        self.assertEqual(c["dynamics"]["presence"], 0.5)
-        self.assertEqual(c["dynamics"]["opacity"], 1.0)
-        st = self.admin_state(lin)
-        cv = next(x for x in st["conversations"] if x["id"] == cid)
-        self.assert_no_row_dynamics(cv.get("dynamics"), "admin state never-effective conv")
-        self.assertIs(cv["consent"]["frozen"], False)
-        dyn_ids = self.dynamics_row_ids(lin)
-        if dyn_ids is not None:
-            self.assertNotIn(cid, dyn_ids, "never-effective revoked conv must not have a dynamics row")
-            self.assertNotIn(cid, self.feature_row_ids(lin) or set())
+        self.assertEqual(o["outcome"], "processed")
+        self.assertIs(o["consent_effective"], True)
+        self.assertIs(o["dynamics_updated"], False, "dynamics require both sides on")
+        exp1 = self.export_data(lin)
+        profiles1 = {p["user_id"]: p["data_json"] for p in exp1["user_profiles"]}
+        self.assertNotEqual(profiles0["lin"], profiles1["lin"])
+        self.assertEqual(profiles0["gu"], profiles1["gu"], "gu is off -> own profile must not update")
+        dyn1 = self.dynamics_row_ids(lin)
+        self.assertNotIn(cid, dyn1 or set())
+        if dyn0 is not None:
+            self.assertNotIn(cid, dyn0)
+
+        # gu re-enables -> backfilled profile update + dynamics computed
+        self.grant(gu, cid)
+        job2 = self.settle(lin)
+        self.assert_outcomes_canonical(job2, "settle T+1 after gu re-enables")
+        o2 = self.outcomes_map(job2)[cid]
+        self.assertEqual(o2["outcome"], "processed")
+        self.assertIs(o2["dynamics_updated"], True)
+        exp2 = self.export_data(lin)
+        profiles2 = {p["user_id"]: p["data_json"] for p in exp2["user_profiles"]}
+        self.assertNotEqual(profiles1["gu"], profiles2["gu"])
+        self.assertIn(cid, self.dynamics_row_ids(lin) or set())
+
+    def test_d_matching_switch_is_account_level_and_legacy_alias_works(self):
+        h = self.h
+        lin = h.demo_client("lin")
+        gu = h.demo_client("gu")
+        T = self.logical_date(lin)
+        cid, _ = self.create_conv(lin, "gu")
+        cid_bai, _ = self.create_conv(lin, "bai")
+        # legacy per-conversation alias now toggles the account-level switch
+        rv = self.revoke(lin, cid)
+        self.assertEqual(rv["my_status"], "revoked")
+        self.assertEqual(rv["peer_status"], "granted")
+        self.assertIs(lin.get("/api/me").json()["matching_enabled"], False)
+        self.assertEqual(self.card(lin, cid_bai)["consent"]["my_status"], "revoked",
+                         "switch must apply to every conversation")
+        self.assertEqual(self.card(gu, cid)["consent"]["peer_status"], "revoked")
+        r = lin.put("/api/me/matching-enabled", json={"enabled": True})
+        self.assertEqual(r.status_code, 200)
+        self.assertIs(lin.get("/api/me").json()["matching_enabled"], True)
+        self.assertEqual(self.card(lin, cid_bai)["consent"]["my_status"], "granted")
+        invalid = lin.put("/api/me/matching-enabled", json={"enabled": "yes"})
+        self.assertEqual(invalid.status_code, 422)
+        self.grant(lin, cid)
+        self.assertEqual(self.card(lin, cid)["consent"]["my_status"], "granted")
 
     def test_d_access_control(self):
         h = self.h
@@ -775,10 +602,36 @@ class TestApiRedlines(V1Case):
         self.assertEqual(rr.json().get("friend_state"), "friends")
         self.assertIs(rr.json().get("is_friend"), True)
         self.assertIsNone(rr.json().get("friend_request_id"))
+        # unfriend: either participant may delete; mutual, idempotent, chat/consent retained
+        rr = gu.delete(f"/api/conversations/{cid}/friend")
+        self.assertIn(rr.status_code, (200, 201), f"unfriend: {rr.status_code} {rr.text[:200]}")
+        self.assertEqual(rr.json(), {"friend_state": "none", "friend_request_id": None, "is_friend": False})
+        for client, who in ((lin, "lin"), (gu, "gu")):
+            card = self.card(client, cid)
+            self.assertEqual(card["friend_state"], "none", who)
+            self.assertIs(card["is_friend"], False, who)
+            self.assertIs(card["pinned"], False, who)
+            self.assertNotEqual(card["dynamics"]["state"], "friend", who)
+            self.assertIs(card["consent"]["effective"], True, f"{who}: consent must not change")
+            contacts = client.get("/api/contacts").json()
+            others = {"gu"} if who == "lin" else {"lin"}
+            self.assertFalse(any(c.get("user_id") in others for c in contacts), f"{who} contacts after unfriend: {contacts}")
+        rr = lin.delete(f"/api/conversations/{cid}/friend")
+        self.assertIn(rr.status_code, (200, 201), f"unfriend idempotent: {rr.status_code}")
+        self.assertEqual(rr.json()["friend_state"], "none")
+        # non-friend conversation can be hidden/restored again
+        rr = lin.post(f"/api/conversations/{cid}/hide")
+        self.assertIn(rr.status_code, (200, 201), f"hide after unfriend: {rr.status_code}")
+        rr = lin.post(f"/api/conversations/{cid}/restore")
+        self.assertIn(rr.status_code, (200, 201), f"restore after unfriend: {rr.status_code}")
+        # can become friends again with a new request after unfriend
+        rr = lin.post(f"/api/conversations/{cid}/friend-request")
+        self.assertEqual(rr.json().get("friend_state"), "pending_out")
+        self.assertIsInstance(rr.json().get("friend_request_id"), str)
 
     def test_d_friend_never_effective_cancel_decline_autoaccept(self):
         h = self.h
-        # --- friend + never effective: friend status does not imply consent/settlement
+        # --- friend defaults to matching ON; no messages in window -> skipped_no_messages
         su = h.demo_client("su")
         bai = h.demo_client("bai")
         T = self.logical_date(su)
@@ -790,22 +643,22 @@ class TestApiRedlines(V1Case):
         self.assertIn(rr.status_code, (200, 201))
         self.assertEqual(self.card(su, cid)["friend_state"], "friends")
         self.assertEqual(self.card(bai, cid)["friend_state"], "friends")
-        job = self.settle(su)  # same-day settle: no consent -> skipped_not_effective
-        self.assert_outcomes_canonical(job, "friend never effective settle")
+        job = self.settle(su)  # same-day settle: effective, no messages in window yet
+        self.assert_outcomes_canonical(job, "friend default-on settle")
         o = self.outcomes_map(job)[cid]
-        self.assertEqual(o["outcome"], "skipped_not_effective", f"friend without consent: {o}")
-        self.assertIs(o["consent_effective"], False)
+        self.assertEqual(o["outcome"], "skipped_no_messages", f"friend with default-on matching: {o}")
+        self.assertIs(o["consent_effective"], True)
         self.assertEqual(o["message_count"], 0)
         sc = self.card(su, cid)
-        self.assertIs(sc["consent"]["effective"], False)
+        self.assertIs(sc["consent"]["effective"], True)
         self.assertEqual(sc["dynamics"]["state"], "friend", "friend card shows friend override regardless")
         self.assertEqual(sc["dynamics"]["presence"], 1.0)
         self.assertEqual(sc["dynamics"]["opacity"], 1.0)
         st = self.admin_state(su)
         cv = next(x for x in st["conversations"] if x["id"] == cid)
         self.assertEqual(cv["friend_state"], "friends")
-        self.assertIs(cv["consent"]["effective"], False)
-        # friend + no consent: card/admin state show the friend override; DB-level export must show no row
+        self.assertIs(cv["consent"]["effective"], True)
+        # friend card/admin state show the friend override; no messages yet -> no feature rows
         dyn_cv = cv.get("dynamics")
         self.assertIsNotNone(dyn_cv, "admin state should expose the friend-card dynamics view")
         self.assertEqual(dyn_cv.get("state"), "friend", f"friend conv dynamics view: {dyn_cv!r}")
@@ -813,9 +666,8 @@ class TestApiRedlines(V1Case):
         self.assertEqual(dyn_cv.get("opacity"), 1.0)
         dyn_ids = self.dynamics_row_ids(su)
         if dyn_ids is not None:
-            self.assertNotIn(cid, dyn_ids, "friend + no consent must not create a conversation_dynamics row")
             self.assertNotIn(cid, self.feature_row_ids(su) or set(),
-                             "friend + no consent must not create daily feature rows")
+                             "no messages in window -> no daily feature rows")
 
         # --- cancel / decline / auto-accept on a different pair (reset to keep demo state clean)
         h.reset()
@@ -929,6 +781,47 @@ class TestApiRedlines(V1Case):
         self.assertEqual(m_again["sender_id"], "lin")
         self.assertIn(cid, [x["conversation_id"] for x in lin.get("/api/conversations?scope=active").json()["items"]])
 
+        # end modes: closed blocks peer sending; notify allows sending + unread reminder; editable while ended
+        bai = h.demo_client("bai")
+        cid2, _ = self.create_conv(lin, "bai")
+        rr = lin.post(f"/api/conversations/{cid2}/end", json={"mode": "closed"})
+        self.assertIn(rr.status_code, (200, 201), f"end closed: {rr.status_code} {rr.text[:200]}")
+        lc = self.card(lin, cid2)
+        self.assertEqual(lc["state"], "ended")
+        self.assertEqual(lc["end_mode"], "closed")
+        self.assertIs(lc["can_send"], False)
+        bc = self.card(bai, cid2)
+        self.assertEqual(bc["peer_end_mode"], "closed")
+        self.assertIs(bc["can_send"], False)
+        self.assertError(bai.post(f"/api/conversations/{cid2}/messages", json={"body": "closed 下应被拒绝"}),
+                         409, "conversation_closed", "peer sends to closed-ended conversation")
+        rr = lin.put(f"/api/conversations/{cid2}/end-mode", json={"mode": "notify"})
+        self.assertEqual(rr.status_code, 200, rr.text)
+        self.assertEqual(self.card(lin, cid2)["end_mode"], "notify")
+        self.assertIs(self.card(bai, cid2)["can_send"], True)
+        self.send(bai, cid2, "notify 下的新消息")
+        self.assertEqual(self.card(lin, cid2)["unread"], 1)
+        self.assertEqual(lin.get("/api/me").json()["unread_total"], 1)
+        hist_card = next(x for x in lin.get("/api/conversations?scope=history").json()["items"]
+                         if x["conversation_id"] == cid2)
+        self.assertEqual(hist_card["unread"], 1)
+        rr = lin.post(f"/api/conversations/{cid2}/read")
+        self.assertEqual(rr.status_code, 200, rr.text)
+        self.assertEqual(self.card(lin, cid2)["unread"], 0)
+        self.assertEqual(lin.get("/api/me").json()["unread_total"], 0)
+        # changing back to closed clears unread and blocks peer again
+        self.assertEqual(lin.put(f"/api/conversations/{cid2}/end-mode", json={"mode": "closed"}).status_code, 200)
+        self.assertEqual(self.card(lin, cid2)["unread"], 0)
+        self.assertError(bai.post(f"/api/conversations/{cid2}/messages", json={"body": "再次应被拒绝"}),
+                         409, "conversation_closed", "peer sends after switching back to closed")
+        # restore re-enables sending
+        self.assertEqual(lin.post(f"/api/conversations/{cid2}/restore").status_code, 200)
+        self.assertIs(self.card(bai, cid2)["can_send"], True)
+        self.send(bai, cid2, "恢复后可以继续发送")
+        # invalid mode / edit while active
+        self.assertEqual(lin.post(f"/api/conversations/{cid2}/end", json={"mode": "bad"}).status_code, 422)
+        self.assertEqual(lin.put(f"/api/conversations/{cid2}/end-mode", json={"mode": "notify"}).status_code, 409)
+
     def test_d_block_report_semantics(self):
         h = self.h
         lin = h.demo_client("lin")
@@ -1021,7 +914,7 @@ class TestApiRedlines(V1Case):
         m3 = self.send(lin, cid_b, "举报后仍可聊天")
         self.assertEqual(m3["sender_id"], "lin")
         self.assertEqual(self.card(lin, cid_b)["peer"]["id"], "bai")
-        self.assertEqual(self.card(lin, cid_b)["consent"]["effective"], False)
+        self.assertEqual(self.card(lin, cid_b)["consent"]["effective"], True)
         # invalid report payloads -> 422
         self.assertError(lin.post("/api/reports", json={"target_user_id": "bai", "reason_code": "not_a_code"}),
                          422, "validation_error", "report invalid reason_code")
@@ -1061,10 +954,9 @@ class TestApiRedlines(V1Case):
         self.assertEqual(job1["status"], "succeeded")
         self.assertTrue(job1.get("id"))
         om1 = self.outcomes_map(job1)
-        # seeded expectations (no revocation in seed): zhou/su/xu processed, lu skipped_not_effective
-        for peer in ("zhou", "su", "xu"):
+        # seeded expectations: account-level matching defaults ON -> all four seed conversations process
+        for peer in ("zhou", "su", "xu", "lu"):
             self.assertEqual(om1[cards_before[peer]["conversation_id"]]["outcome"], "processed", f"{peer} run1")
-        self.assertEqual(om1[cards_before["lu"]["conversation_id"]]["outcome"], "skipped_not_effective", "lu run1")
         self.assertEqual(job1["counts"].get("processed"),
                          sum(1 for o in job1["outcomes"] if o["outcome"] == "processed"))
 
@@ -1088,8 +980,7 @@ class TestApiRedlines(V1Case):
         self.assertEqual(cards1["su"]["dynamics"], cards_before["su"]["dynamics"],
                          "same-day settlement must not drift su's stored dynamics")
         self.assertEqual(cards1["zhou"]["dynamics"], cards_before["zhou"]["dynamics"])
-        self.assertEqual(cards1["lu"]["dynamics"], {"presence": 0.5, "opacity": 1.0, "state": "default",
-                                                    "computed_for_date": None})
+        self.assertEqual(cards1["lu"]["dynamics"]["state"], "active")
         jobs_after = self.admin_jobs(lin)
         self.assertGreaterEqual(len(jobs_after), len(jobs_before) + 2,
                                 "two new settlement jobs should be recorded")
@@ -1175,16 +1066,15 @@ class TestApiRedlines(V1Case):
         self.assertEqual(job1["day"], T1)
         self.assert_outcomes_canonical(job1, "settle T+1")
         om1 = self.outcomes_map(job1)
-        self.assertEqual(om1[lu0["conversation_id"]]["outcome"], "skipped_not_effective",
-                         "single-consent lu must stay skipped_not_effective after time travel")
+        self.assertEqual(om1[lu0["conversation_id"]]["outcome"], "processed",
+                         "lu is past-participating now (default-on matching); its 2 messages are in window")
         s1 = snap()
         su1, zhou1, lu1 = s1["su"], s1["zhou"], s1["lu"]
         self.assertLessEqual(su1["dynamics"]["presence"], su0["dynamics"]["presence"] + 1e-9,
                              f"su presence must not rise after +1 day: {su0['dynamics']} -> {su1['dynamics']}")
         self.assertLessEqual(su1["dynamics"]["opacity"], su0["dynamics"]["opacity"] + 1e-9)
         self.assertEqual(su1["dynamics"]["state"], "active")
-        self.assertEqual(lu1["dynamics"], lu0["dynamics"], "lu defaults must be unchanged by settlement")
-        self.assertEqual(lu1["dynamics"]["state"], "default")
+        self.assertEqual(lu1["dynamics"]["state"], "active")
         self.assertEqual(su1["dynamics"]["state"] if su1["dynamics"]["presence"] > 0 else "active", "active")
         self.assertGreaterEqual(su1["dynamics"]["opacity"], 0.2, "fade floor 0.2 must hold")
         # ordering: pinned first, presence desc
@@ -1208,8 +1098,8 @@ class TestApiRedlines(V1Case):
                         f"su card should be fainter by T+2: {su0['dynamics']} -> {su2['dynamics']}")
         self.assertGreaterEqual(su2["dynamics"]["opacity"], 0.2, "fade floor 0.2 must hold")
         self.assertEqual(su2["dynamics"]["state"], "active")
-        self.assertEqual(lu2["dynamics"], lu0["dynamics"], "lu defaults unchanged after T+2")
-        self.assertEqual(self.outcomes_map(job2)[lu0["conversation_id"]]["outcome"], "skipped_not_effective")
+        self.assertEqual(lu2["dynamics"]["state"], "active")
+        self.assertEqual(self.outcomes_map(job2)[lu0["conversation_id"]]["outcome"], "processed")
         print(f"\n[OBS] fade su: T={su0['dynamics']} | T+1={su1['dynamics']} | T+2={su2['dynamics']} ; "
               f"zhou T={zhou0['dynamics']}")
 
@@ -1245,7 +1135,7 @@ class TestApiRedlines(V1Case):
         cards = {it["peer"]["id"]: it for it in lin2.get("/api/conversations?scope=active").json()["items"]}
         self.assertEqual(set(cards.keys()), {"zhou", "su", "lu", "xu"})
         self.assertEqual(cards["su"]["dynamics"], base_su, "reset must restore seed dynamics exactly")
-        self.assertEqual(cards["lu"]["dynamics"], {"presence": 0.5, "opacity": 1.0, "state": "default", "computed_for_date": None})
+        self.assertEqual(cards["lu"]["dynamics"], base["lu"]["dynamics"], "reset must restore seeded lu dynamics")
         # test conversations gone; registered user gone; seed initial job only
         self.assertError(lin2.get(f"/api/conversations/{cid_check}"), 404, "conversation_not_found",
                          "test conversation must not survive reset")

@@ -159,7 +159,7 @@
 }
 ```
 
-- `dynamics.stored` 无行时 `null`；`card` 按当前卡片规则返回（始终有）；`features` 返回该会话**全部已持久化日特征**（按 feature_date 升序），字段来自 `conversation_daily_features.data_json`；`messages` 返回全部消息（按 seq 升序，最多 500 条，超过时 `messages_truncated:true`）；`eligible` 依据当前 `consent.effective_since` 与窗口 `T-7..T-1`（同结算规则；未 effective 全 false）；不含未存储的推导。
+- `dynamics.stored` 无行时 `null`；`card` 按当前卡片规则返回（始终有）；`features` 返回该会话**全部已持久化日特征**（按 feature_date 升序），字段来自 `conversation_daily_features.data_json`；`messages` 返回全部消息（按 seq 升序，最多 500 条，超过时 `messages_truncated:true`）；`eligible` 依据账号级匹配开关与窗口 `T-7..T-1`（同结算规则；双方都关闭则全 false；重开补算窗口内消息）；不含未存储的推导。
 - `window.day` 为当前 `logical_date`；窗口 start/end 同结算窗口。
 - 不存在/非法 id → 404 `conversation_not_found`。
 
@@ -183,7 +183,7 @@
 }
 ```
 
-- `eligible=false` 时 `reason` 为 `conversation_not_effective` / `day_outside_window` / `no_eligible_messages`；`raw` 为 null，`message_count=0`（不抽取、不调用 LLM）。只看 `created_at.date()==day` 且 `created_at >= effective_since` 的参与者消息；不落库；**绝不**对未 effective 会话抽取（遵守同意门控）。
+- `eligible=false` 时 `reason` 为 `conversation_not_effective` / `day_outside_window` / `no_eligible_messages`；`raw` 为 null，`message_count=0`（不抽取、不调用 LLM）。只看 `created_at.date()==day` 的参与者消息；双方都关闭匹配时不抽取；不落库。
 - `validation` 用 `algo_ref.extraction.validate_extraction`；`provider` 为 `local` 或 `llm`（环境变量未配置时 local）。同一请求可重试/幂等（无副作用）。
 - 不存在会话 404；非管理员 403；`day` 非法 422。
 
@@ -213,7 +213,7 @@ def extract_preview(conversation_id: str, day: date, messages: Sequence[dict], u
 - 五个区：
   1. **画像**：用户下拉（来自 `/lab/users`）；显示 public_summary、关系预期、matching preference、coverage/confidence、原始答案表（题号/答案）、维度表（key/中文标签/family/layer/value/confidence/n_obs/updated_day；可按 family 筛选或用进度条展示 value/confidence）。
   2. **匹配**：viewer 下拉；"刷新调试"（GET recommendations）；展示 plan 参数（requested_n、user_confidence、explore_ratio、exploit/explore 槽位）与候选表；表列：候选、gate、rank/mode、in_plan、C、K、S、π、原因数；点击行展开详情：c_raw/c_values/c_traits/k_raw/complement_terms、gate reasons（中文标签）、reasons（分类+文本）。gate 失败必显示原因；excluded/not_in_plan 可见。顶部注明"内部数值仅管理员调试，不出现在用户端"。
-  3. **会话**：会话下拉（`/lab/conversations`）；显示 consent/effective_since/friend/状态；dynamics.stored vs card；A7/L7/mutual/recency/silent/grace 等 inputs；features 表格（日期、status、message_count、behavior_score、quality_score、extraction_ok、observations 数）与可展开 observations/behavior/conversation_state；消息表（seq、发件人、时间、eligible、正文），超长列表内部滚动（固定最大高度）。
+3. **会话**：会话下拉（`/lab/conversations`）；显示各用户匹配开关/是否至少一方开启/friend/状态；dynamics.stored vs card；A7/L7/mutual/recency/silent/grace 等 inputs；features 表格（日期、status、message_count、behavior_score、quality_score、extraction_ok、observations 数）与可展开 observations/behavior/conversation_state；消息表（seq、发件人、时间、eligible、正文），超长列表内部滚动（固定最大高度）。
   4. **抽取**：会话下拉 + 日期输入（默认逻辑日期）；"运行抽取预览"→ 调用 POST extract；显示 eligible/reason/provider/message_count、validation、raw JSON（`<pre>` 可滚动并带复制按钮）；不显示会落库的误导文案，注明"不落库"。
   5. **参数与维度**：meta.config 参数表 + dimensions 注册表（按 family 分组或过滤），gate reason 中文映射。
 - 登录态：Lab 启动先 GET `/api/me`/lab meta；401/403 显示"请使用演示管理员账号登录" + 链接 `/#/login` + 演示账号一键登录按钮（如 `/api/demo/users` 中 is_admin? demo/users 不返回 is_admin；可简单提供「以林夏登录」POST `/api/auth/demo {user_id:'lin'}` 后 reload；仅本地演示）。成功登录后顶部显示账号、逻辑日期、返回用户端 `/`、退出。
@@ -224,7 +224,7 @@ def extract_preview(conversation_id: str, day: date, messages: Sequence[dict], u
 ## 7. 测试/验收要点
 
 - 非管理员/未登录访问 `/api/admin/lab/*` → 403/401；不泄露数据；`/lab.html` 可公开获取 HTML（静态页面）但无数据；非管理员看到登录提示。
-- admin 200：meta（config/dimensions 41/gate labels）；users；profile（lin：原始答案 10 条、entries、coverage；无画像用户 entries=[]）；recommendations（viewer=lin：candidates 覆盖全部有画像用户、gate 失败原因、plan items 与公开 `/api/recommendations` ids 顺序一致、score 字段只在 lab）；conversation（consent/stored/card/features/messages eligible 标记）；extract（effective 会话合法返回 raw+validation、不写库；未 effective/day 越界/无消息返回 eligible=false；不改 DB 签名）。
+- admin 200：meta（config/dimensions 41/gate labels）；users；profile（lin：原始答案 10 条、entries、coverage；无画像用户 entries=[]）；recommendations（viewer=lin：candidates 覆盖全部有画像用户、gate 失败原因、plan items 与公开 `/api/recommendations` ids 顺序一致、score 字段只在 lab）；conversation（consent/stored/card/features/messages eligible 标记）；extract（至少一方开启的会话合法返回 raw+validation、不写库；双方关闭/day 越界/无消息返回 eligible=false；不改 DB 签名）。
 - 公共 `/api/recommendations*`、`/api/conversations*`、`/api/me` 等仍无 score/confidence/order_key/a7/l7/原始答案；Lab 的 admin 数据不得被公开路径引用。
 - 全量回归：`python scripts/verify_v1.py` 仍 PASS（现有 26 tests + 新增 lab tests）。
 - 前端 Lab 静态：`node --check`；无外网/无 inline handler；固定高度+内部滚动 CSS 断言（`overflow-y:auto`、`height:100dvh`/`100vh`、`min-height:0`、body `overflow:hidden`）；主应用固定面板 CSS 回归断言。

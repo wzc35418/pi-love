@@ -12,6 +12,19 @@ python v1/run.py
 # 打开 http://127.0.0.1:8000/
 ```
 
+### Windows 双击 .bat（推荐给非开发队友）
+
+仓库根目录：
+
+| bat | 说明 |
+| --- | --- |
+| `start-team-test.bat` | **测试专用**：临时库 `.tmp\team-test.sqlite3` + 端口 `8001`，自动打开主应用 `http://127.0.0.1:8001/` 和 Lab `http://127.0.0.1:8001/lab.html`；**不碰默认库**。加参数 `fresh` 可重建临时库（先关闭旧的 team test 服务窗口） |
+| `start-v1.bat` | 默认库、端口 `8000`，打开主应用；服务已在运行则只打开浏览器 |
+| `start-lab.bat` | 打开 Lab `/lab.html`（服务未启动会先启动） |
+| `verify-v1.bat` | 跑独立 QA 门禁（39 tests + 21 live checks；使用临时库/端口，不碰默认库） |
+
+> bat 会打开一个服务控制台窗口（`pi-love v1 server` / `pi-love team test server`）；保持它打开，Ctrl+C 或关窗口即停止。手动命令方式（不使用 bat）仍见下文。
+
 可选环境变量：
 
 | 变量 | 默认 | 说明 |

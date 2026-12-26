@@ -13,6 +13,18 @@ python v1/run.py
 # 管理员调试算法：http://127.0.0.1:8000/lab.html（也可从「管理」页顶部进入）
 ```
 
+**Windows 双击启动（.bat，仓库根目录）**：
+
+| 文件 | 作用 |
+| --- | --- |
+| `start-v1.bat` | 启动 v1（默认库、8000），就绪后打开主应用；服务已运行则直接打开 |
+| `start-lab.bat` | 打开算法调试台 `/lab.html`；服务未启动会先启动 |
+| `start-team-test.bat` | **队友测试专用**：临时库 `.tmp\team-test.sqlite3` + 端口 **8001**，不碰默认库；同时打开主应用与 Lab |
+| `start-team-test.bat fresh` | 先清空临时库再启动（需先关闭旧的 team test 服务窗口） |
+| `verify-v1.bat` | 运行独立 QA 门禁（39 tests + 21 live checks，约 40 秒） |
+
+> bat 会弹出一个服务控制台窗口（`pi-love v1 server` / `pi-love team test server`）；保持该窗口打开，按 Ctrl+C 或关闭窗口即停止服务。bat 只负责启动，不修改代码或默认数据库。
+
 - v1.1 已更新：**主应用为固定尺寸面板 + 内部滚动**（桌面 430×min(880, 视口−48)，移动端全屏）；**新增管理员算法调试台 `/lab.html`**：画像原始答案/维度 value+confidence、匹配 gate/C/K/S/π/plan、会话 dynamics 存储 vs 卡片/日特征/消息 eligible、抽取只读预览（不落库）、68 项参数与 41 维注册表。契约：[docs/v1/LAB.md](<docs/v1/LAB.md>)。
 - v1 使用说明与 5 分钟验收路径：[v1/README.md](<v1/README.md>)
 - 队友测试清单：[docs/v1/TEAM-TEST-CHECKLIST.md](<docs/v1/TEAM-TEST-CHECKLIST.md>)

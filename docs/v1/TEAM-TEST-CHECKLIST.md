@@ -9,7 +9,16 @@
 
 ## 0. 开始前（所有测试者先看）
 
-### 启动（推荐用临时数据库，不碰默认数据）
+### 最快：双击 bat（仓库根目录，推荐非开发队友）
+
+- **`start-team-test.bat`**：测试专用；用临时库 `.tmp\team-test.sqlite3`、端口 **8001**，自动打开主应用 `http://127.0.0.1:8001/` 与 Lab `http://127.0.0.1:8001/lab.html`；**不碰默认库**。
+- **`start-team-test.bat fresh`**：先清空该临时库再启动（需要先关闭上一个 `pi-love team test server` 窗口）。
+- **`start-v1.bat`**：日常演示，用默认库、端口 8000 打开主应用。
+- **`start-lab.bat`**：打开 Lab（默认 8000；服务未启动会先启动）。
+- **`verify-v1.bat`**：跑独立 QA 门禁（39 tests + 21 live checks）。
+- bat 会打开一个服务黑色控制台窗口；保持它打开，关窗口或 Ctrl+C 即停。**用 team-test 时是一套独立的临时库/端口（8001）**，与下面手动命令的 8000 是两套环境，数据互不影响。
+
+### 手动启动（推荐用临时数据库，不碰默认数据）
 
 ```powershell
 cd D:\AgentProject\Hackson\pi-love
@@ -59,7 +68,7 @@ python v1/run.py
 - [ ] 管理页可打开，顶部有「打开算法调试台（宽屏）」；点开 `/lab.html` 能加载并显示「当前账号：林夏（lin）· 管理员」
 - [ ] 桌面 1440×900：面板固定 430px 宽、高度约 852px；整个页面不滚动，只有面板内容区滚动（详见 §3）
 - [ ] 移动端 390×844：面板全屏、内容区可滚动；登录页/问卷页可以滚到底
-- [ ] （开发/测试同学）在仓库根执行 `python scripts/verify_v1.py` → 末尾 `V1 QA RESULT: PASS`（应为 39 tests + 21/21 live checks）
+- [ ] （开发/测试同学）在仓库根执行 `python scripts/verify_v1.py`，或双击 `verify-v1.bat` → 末尾 `V1 QA RESULT: PASS`（应为 39 tests + 21/21 live checks）
 
 ---
 

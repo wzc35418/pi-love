@@ -931,6 +931,10 @@ async def post_message(request: Request) -> JSONResponse:
                 payload["ai_error"] = "AI 模拟未启用，请先在「我的」中接入 DeepSeek API"
             else:
                 try:
+                    ai.maybe_accept_relation(conn, uid, body)
+                except Exception:  # noqa: BLE001 - debug relationship rule must not block chat
+                    logger.exception("AI relationship auto-accept failed")
+                try:
                     ai.write_aiconfig(conn)
                 except Exception:  # noqa: BLE001 - keep chat usable even if config file fails
                     logger.exception("refresh aiconfig before AI reply failed")
@@ -1367,6 +1371,17 @@ async def admin_time_travel(request: Request) -> JSONResponse:
     return admin_json({"logical_date": target.isoformat()})
 
 
+async def admin_set_ai_harem_mode(request: Request) -> JSONResponse:
+    data = await read_json(request)
+    enabled = data.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ApiError(422, "validation_error", "enabled 必须是布尔值")
+    with open_conn(request) as conn:
+        require_admin(request, conn)
+        ai.set_harem_mode(conn, enabled)
+    return admin_json({"ai_harem_mode": enabled})
+
+
 async def admin_settlement(request: Request) -> JSONResponse:
     data = await read_json(request, required=False)
     with open_conn(request) as conn:
@@ -1583,6 +1598,7 @@ ROUTES = [
     # admin
     Route("/api/admin/state", admin_state, methods=["GET"]),
     Route("/api/admin/time-travel", admin_time_travel, methods=["POST"]),
+    Route("/api/admin/ai-harem-mode", admin_set_ai_harem_mode, methods=["POST"]),
     Route("/api/admin/settlement", admin_settlement, methods=["POST"]),
     Route("/api/admin/jobs", admin_jobs, methods=["GET"]),
     Route("/api/admin/reset", admin_reset, methods=["POST"]),

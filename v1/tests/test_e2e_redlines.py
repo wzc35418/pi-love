@@ -1059,6 +1059,24 @@ class TestApiRedlines(V1Case):
         self.assertIn("memory.md", system_text)
         self.assertIn("你好，我是鲸鱼。", system_text)
 
+        # admin-only 爽文模式 is not exposed to users; it maxes favorability and accepts proposals
+        r = lin.post("/api/admin/ai-harem-mode", json={"enabled": True})
+        self.assertStatus(r, 200, "enable harem debug mode")
+        self.assertTrue(lin.get("/api/admin/state").json()["ai_harem_mode"])
+        self.assertNotIn("ai_harem_mode", lin.get("/api/me").text)
+        aic = aic_path.read_text(encoding="utf-8")
+        self.assertIn("爽文模式：已开启", aic)
+        self.assertIn("好感度：100/100", aic)
+        with mock.patch("v1.backend.ai._post_chat", return_value="好啊，那我们现在就是对象了。"):
+            r = lin.post(f"/api/conversations/{cid}/messages", json={"body": "我想和你处对象"})
+        self.assertStatus(r, 200, "harem partner request")
+        self.assertIn("关系状态：对象", aic_path.read_text(encoding="utf-8"))
+        r = lin.post("/api/admin/ai-harem-mode", json={"enabled": False})
+        self.assertStatus(r, 200, "disable harem debug mode")
+        aic = aic_path.read_text(encoding="utf-8")
+        self.assertIn("爽文模式：未开启", aic)
+        self.assertIn("关系状态：默认", aic)
+
         r = lin.get("/api/me/ai/memory")
         self.assertStatus(r, 200, "export memory")
         self.assertIn("你好鲸鱼", r.json()["content"])

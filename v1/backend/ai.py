@@ -47,8 +47,26 @@ EXPECTATION_LABELS = {
 }
 
 DEFAULT_ROLE_CARD_ID = "gentle_sister"
-AICONFIG_VERSION = "5"
+AICONFIG_VERSION = "6"
 MAX_AI_BUBBLES = 6
+HAREM_MODE_SETTING = "ai_harem_mode"
+RELATION_LABELS = {
+    "default": "默认",
+    "friend": "朋友",
+    "partner": "对象",
+}
+_RELATION_RANK = {"default": 0, "friend": 1, "partner": 2}
+_ROMANCE_REQUEST_RE = re.compile(
+    r"(?:处(?:个)?对象|谈恋爱|交往|在一起|做我(?:的)?(?:女朋友|男朋友|对象)|"
+    r"做你(?:的)?(?:女朋友|男朋友|对象)|当我(?:的)?(?:女朋友|男朋友|对象)|"
+    r"喜欢(?:你|上你)|爱你)"
+)
+_FRIEND_REQUEST_RE = re.compile(
+    r"(?:交个?朋友|做(?:个)?朋友|做我的朋友|做你的朋友|当朋友|成为朋友|交朋友)"
+)
+_RELATION_NEGATION_RE = re.compile(
+    r"(?:不想|不要|不打算|没想|不愿意|不能|别|不)(?:再|和你|跟你|与你|和我|跟我|一起|做|去|要|想)*$"
+)
 
 # SillyTavern-style character cards (V1/V2 field names: name, description,
 # personality, scenario, first_mes, mes_example, system_prompt). The content is
@@ -240,6 +258,68 @@ def _settings_row(conn, user_id: str):
 def is_ai_enabled(conn, user_id: str) -> bool:
     row = _settings_row(conn, user_id)
     return bool(row is not None and row["enabled"])
+
+
+def harem_mode_enabled(conn) -> bool:
+    return db.get_setting(conn, HAREM_MODE_SETTING) == "1"
+
+
+def set_harem_mode(conn, enabled: bool) -> None:
+    """Admin-only debug switch; disabling also resets AI relation modes."""
+    now = db.logical_now(conn)
+    with conn:
+        db.set_setting(conn, HAREM_MODE_SETTING, "1" if enabled else "0")
+        if not enabled:
+            conn.execute(
+                "UPDATE ai_settings SET relation_mode = 'default', updated_at = ? "
+                "WHERE relation_mode != 'default'",
+                (now,),
+            )
+    write_aiconfig(conn)
+
+
+def _positive_relation_match(text: str, pattern: re.Pattern) -> bool:
+    for match in pattern.finditer(text):
+        prefix = text[max(0, match.start() - 10):match.start()]
+        if _RELATION_NEGATION_RE.search(prefix):
+            continue
+        return True
+    return False
+
+
+def detect_relation_request(message: str) -> Optional[str]:
+    """Return 'partner'/'friend' for a direct relationship request, else None."""
+    text = re.sub(r"\s+", "", str(message or ""))
+    if not text:
+        return None
+    if _positive_relation_match(text, _ROMANCE_REQUEST_RE):
+        return "partner"
+    if _positive_relation_match(text, _FRIEND_REQUEST_RE):
+        return "friend"
+    return None
+
+
+def maybe_accept_relation(conn, user_id: str, message: str) -> Optional[str]:
+    """In 爽文模式, instantly accept relationship requests and persist the mode."""
+    if not harem_mode_enabled(conn):
+        return None
+    requested = detect_relation_request(message)
+    if not requested:
+        return None
+    row = _settings_row(conn, user_id)
+    if row is None:
+        return None
+    current = row["relation_mode"] or "default"
+    if _RELATION_RANK.get(requested, 0) <= _RELATION_RANK.get(current, 0):
+        return current
+    now = db.logical_now(conn)
+    with conn:
+        conn.execute(
+            "UPDATE ai_settings SET relation_mode = ?, updated_at = ? WHERE user_id = ?",
+            (requested, now, user_id),
+        )
+    write_aiconfig(conn)
+    return requested
 
 
 def ai_summary(conn, user_id: str) -> dict:
@@ -542,7 +622,7 @@ def write_aiconfig(conn) -> None:
     """Refresh ``aiconfig`` from DB state; no-op before any AI settings exist."""
     rows = conn.execute(
         "SELECT s.user_id AS user_id, s.api_key AS api_key, s.enabled AS enabled, s.status AS status, "
-        "s.updated_at AS updated_at, u.display_name AS display_name "
+        "s.relation_mode AS relation_mode, s.updated_at AS updated_at, u.display_name AS display_name "
         "FROM ai_settings s JOIN users u ON u.id = s.user_id "
         "WHERE s.api_key != '' OR s.enabled = 1 ORDER BY s.user_id"
     ).fetchall()
@@ -551,11 +631,13 @@ def write_aiconfig(conn) -> None:
     from . import services
 
     now = db.logical_now(conn)
+    harem = harem_mode_enabled(conn)
     out = [
         "# pi-love AI 配置（aiconfig）",
         "",
         "> 记录 AI 模拟状态与用户初始化数据；供 DeepSeek 代理读取。本文件不包含 API Key。",
         f"- aiconfig-version: {AICONFIG_VERSION}",
+        f"- 爽文模式（管理端调试）：{'已开启' if harem else '未开启'}",
         f"- 最近更新：{now}",
         "",
     ]
@@ -568,6 +650,8 @@ def write_aiconfig(conn) -> None:
             if row["enabled"]
             else ("已关闭" if row["api_key"] else "未接入")
         )
+        relation = row["relation_mode"] or "default"
+        relation_label = RELATION_LABELS.get(relation, relation)
         selected_id = selected_role_card_id(conn, uid)
         cards = all_role_cards(conn, uid)
         selected = next((c for c in cards if c["id"] == selected_id), cards[0])
@@ -581,11 +665,27 @@ def write_aiconfig(conn) -> None:
                 if field == "system_prompt" and not value:
                     continue
                 card_lines.append(f"- {field}: {value}")
+        harem_lines = []
+        if harem:
+            harem_lines.append("爽文模式：已开启（仅管理端调试）")
+            harem_lines.append("好感度：100/100（拉满）")
+            harem_lines.append(
+                "爽文模式行为：默认对用户好感度拉满，更主动、更愿意亲近；用户说类似“想和你交朋友”或"
+                "“想和你处对象”的话时，直接同意并进入对应关系模式，不要欲拒还迎或反复试探。"
+            )
+            if relation == "friend":
+                harem_lines.append("当前关系：朋友——已经答应和用户交朋友，请以信任、亲近的朋友身份聊天。")
+            elif relation == "partner":
+                harem_lines.append("当前关系：对象——已经答应和用户处对象，请以恋人身份聊天，亲密、直白、有专属感，但保持自然不油腻。")
+        else:
+            harem_lines.append("爽文模式：未开启（正常模式）")
         out.extend(
             [
                 f"## 用户：{uid}",
                 f"显示名：{row['display_name'] or uid}",
                 f"AI 模拟状态：{status_text}",
+                *harem_lines,
+                f"关系状态：{relation_label}（{relation}）",
                 f"关系预期：{mode}（{EXPECTATION_LABELS.get(mode, mode)}）",
                 f"聊天偏好：{_preference_text(pref)}（stated_similarity={float(pref):.2f}）",
                 *_profile_lines(conn, uid),
@@ -890,6 +990,8 @@ def generate_reply_for_user(user_id: str, user_message: str, api_key: str) -> tu
         "你是 pi-love 推荐列表里的 AI 模拟用户「鲸鱼」。\n"
         "请先读取下面的 aiconfig 与 memory.md 来初始化全部设置和记忆，并严格按照 aiconfig 里"
         "「当前使用角色卡」的 name/description/personality/scenario/first_mes/mes_example/system_prompt 进行扮演。\n\n"
+        "如果 aiconfig 显示「爽文模式：已开启」，请遵循其中的好感度与关系设置：默认好感度拉满；"
+        "用户提出交朋友或处对象等关系请求时直接同意，并按当前关系状态（朋友 / 对象）继续聊天。\n\n"
         "【硬性输出规则】回复正文中绝不能出现括号，包括中文全角（）和英文半角()。"
         "括号里的动作、神态、语气、心理、场景或旁白只供你内部理解，绝不能显示给用户。"
         "只输出角色本人说出口的话，使用第一人称；不要写舞台提示，不要写旁白。\n\n"

@@ -949,6 +949,7 @@
     var jobs = Array.isArray(data.jobs) ? data.jobs : [];
     var convs = Array.isArray(data.conversations) ? data.conversations : [];
     var latest = jobs[0];
+    var haremOn = !!data.ai_harem_mode;
     return '<div class="app-frame">' + header(state, '管理端', { back: '#/recommendations', adminLink: false }) +
       '<main class="page" id="main">' +
       '<div class="lab-entry"><a class="btn btn--secondary btn--small lab-entry__link" href="/lab.html" target="_blank" rel="noopener">打开算法调试台（宽屏）</a><span class="lab-entry__hint">独立桌面 · 仅管理员 · 内部调试数据</span></div>' +
@@ -966,6 +967,11 @@
       '<button type="button" class="btn btn--danger btn--small" data-action="open-admin-reset"' + (a.busy ? ' disabled' : '') + '>重置演示数据</button></div>' +
       (a.error ? '<div class="error-box" role="alert" style="margin-top:10px;">' + esc(a.error) + '</div>' : '') +
       '<p class="note" style="margin-top:8px;">重置会清空并重新 seed 演示数据（含初始结算），当前登录会话也会失效。</p></section>' +
+
+      '<section class="card" id="ai-harem-debug"><div class="section__head"><h2>AI 调试 · 爽文模式</h2><span class="badge ' + (haremOn ? 'badge--ok' : 'badge--quiet') + '">' + (haremOn ? '已开启' : '未开启') + '</span></div>' +
+      '<p class="note">仅管理端可见，普通用户看不到。开启后，所有已接入 AI 模拟的用户好感度默认拉满；用户发送「想和你交朋友」「想和你处对象」等话语时，鲸鱼会直接同意并切换到对应的关系聊天模式。关闭后恢复默认，并重置 AI 关系状态。</p>' +
+      '<label class="field"><span class="field__label">调试开关</span><span style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="ai-harem-mode" data-input="ai-harem-mode"' + (haremOn ? ' checked' : '') + '><span>勾选开启爽文模式</span></span></label>' +
+      '<p class="note">该开关只影响 AI 模拟与 aiconfig 调试内容，不会出现在普通用户的页面或 /api/me 中。</p></section>' +
 
       '<section class="admin-section"><div class="section__head"><h2>最近 Jobs 日志</h2><span class="muted small">' + jobs.length + ' 条</span></div>' +
       (jobs.length ? jobs.map(function (j) { return adminJob(j, data, map); }).join('') : '<div class="admin-nodata">还没有 job 记录。点「运行本日结算」即可生成一条。</div>') +

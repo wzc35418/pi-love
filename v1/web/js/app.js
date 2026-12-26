@@ -568,6 +568,19 @@
       if (state.route.name === 'me') renderPreserveScroll();
     });
   }
+  function saveHaremMode(enabled) {
+    api.setAiHaremMode(!!enabled).then(function (res) {
+      if (state.admin && state.admin.data) {
+        state.admin.data.ai_harem_mode = !!(res && typeof res.ai_harem_mode === 'boolean' ? res.ai_harem_mode : enabled);
+      }
+      showToast(enabled ? '爽文模式已开启（仅管理端调试）。' : '爽文模式已关闭，AI 关系状态已重置。', 'ok');
+      if (state.route && state.route.name === 'admin') renderPreserveScroll();
+    }).catch(function (err) {
+      if (err && err.status === 401) return handle401();
+      showToast((err && err.message) || '爽文模式切换失败。', 'error');
+      if (state.route && state.route.name === 'admin') render();
+    });
+  }
 
   /* ---------- action dispatcher ---------- */
   async function dispatch(action, el) {
@@ -1330,6 +1343,10 @@
     if (!t || !t.matches) return;
     if (t.matches('[data-input="pref-slider"]')) {
       savePreference(t.value);
+      return;
+    }
+    if (t.matches('[data-input="ai-harem-mode"]')) {
+      saveHaremMode(!!t.checked);
       return;
     }
     if (t.id === 'ai-memory-file') {

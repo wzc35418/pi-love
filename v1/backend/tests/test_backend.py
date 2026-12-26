@@ -997,7 +997,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
-        self.assertIn("aiconfig-version: 5", aic)
+        self.assertIn("aiconfig-version: 6", aic)
         self.assertIn("【硬性输出规则】", aic)
         self.assertIn("反鱼八股", aic)
         self.assertIn("让用户来提问", aic)
@@ -1086,6 +1086,36 @@ class BackendSelfTest(unittest.TestCase):
             ["lin", "whale", "lin", "whale", "whale", "whale"],
         )
 
+        # admin-only 爽文模式: max favorability and instant relationship acceptance
+        r = self.client.post("/api/admin/ai-harem-mode", json={"enabled": True})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["ai_harem_mode"])
+        self.assertTrue(self.admin_state()["ai_harem_mode"])
+        self.assertNotIn("ai_harem_mode", json.dumps(self.client.get("/api/me").json()))
+        aic = aic_path.read_text(encoding="utf-8")
+        self.assertIn("爽文模式：已开启", aic)
+        self.assertIn("好感度：100/100", aic)
+        with mock.patch(
+            "v1.backend.ai.generate_reply_for_user",
+            return_value=("好啊，那我们就做朋友。", None),
+        ):
+            r = self.client.post(f"/api/conversations/{cid}/messages", json={"body": "我想和你交朋友"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("关系状态：朋友", aic_path.read_text(encoding="utf-8"))
+        with mock.patch(
+            "v1.backend.ai.generate_reply_for_user",
+            return_value=("好啊，那我们现在就是对象了。", None),
+        ):
+            r = self.client.post(f"/api/conversations/{cid}/messages", json={"body": "我想和你处对象"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("关系状态：对象", aic_path.read_text(encoding="utf-8"))
+        r = self.client.post("/api/admin/ai-harem-mode", json={"enabled": False})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(r.json()["ai_harem_mode"])
+        aic = aic_path.read_text(encoding="utf-8")
+        self.assertIn("爽文模式：未开启", aic)
+        self.assertIn("关系状态：默认", aic)
+
         # provider call receives aiconfig + previous memory as system context
         captured = {}
 
@@ -1120,6 +1150,9 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(reply, "你好呀，今天怎么样？\n我挺想你的。")
         self.assertEqual(ai.split_ai_reply("一|二｜三||"), ["一", "二", "三"])
+        self.assertEqual(ai.detect_relation_request("想和你交朋友"), "friend")
+        self.assertEqual(ai.detect_relation_request("想和你处对象"), "partner")
+        self.assertIsNone(ai.detect_relation_request("我不想和你处对象"))
         legacy = sqlite3.connect(":memory:")
         legacy.row_factory = sqlite3.Row
         legacy.execute("CREATE TABLE messages (id TEXT PRIMARY KEY, body TEXT, sender_id TEXT)")
@@ -1353,6 +1386,7 @@ class BackendSelfTest(unittest.TestCase):
         self.logout()
         self.assertEqual(self.client.get("/api/admin/state").status_code, 401)
         self.assertEqual(self.client.post("/api/admin/settlement", json={}).status_code, 401)
+        self.assertEqual(self.client.post("/api/admin/ai-harem-mode", json={"enabled": True}).status_code, 401)
         # non-admin -> 403
         r = self.client.post(
             "/api/auth/register",
@@ -1364,6 +1398,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertEqual(r.json()["error"]["code"], "admin_required")
         self.assertEqual(self.client.get("/api/admin/jobs").status_code, 403)
         self.assertEqual(self.client.post("/api/admin/reset").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/ai-harem-mode", json={"enabled": True}).status_code, 403)
         # unknown /api/* -> JSON 404 (never SPA fallback)
         r = self.client.get("/api/definitely-not-real")
         self.assertEqual(r.status_code, 404)

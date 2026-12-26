@@ -937,6 +937,7 @@ def admin_state(conn: sqlite3.Connection) -> dict:
     return {
         "logical_date": db.logical_date_str(conn),
         "seeded_at": db.get_setting(conn, "seeded_at"),
+        "ai_harem_mode": ai.harem_mode_enabled(conn),
         "users": users,
         "conversations": conversations,
         "jobs": get_jobs(conn, 50),

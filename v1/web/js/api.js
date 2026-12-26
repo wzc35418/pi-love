@@ -163,8 +163,9 @@
     reportUser: function (payload) { return request('POST', '/api/reports', { body: payload }); },
 
     /* admin */
-    getAdminState: function () { return request('GET', '/api/admin/state'); },
-    adminTimeTravel: function (date) { return request('POST', '/api/admin/time-travel', { body: { date: date } }); },
+getAdminState: function () { return request('GET', '/api/admin/state'); },
+setAiHaremMode: function (enabled) { return request('POST', '/api/admin/ai-harem-mode', { body: { enabled: enabled } }); },
+adminTimeTravel: function (date) { return request('POST', '/api/admin/time-travel', { body: { date: date } }); },
     adminSettle: function (day) { return request('POST', '/api/admin/settlement', { body: day ? { day: day } : {} }); },
     adminJobs: function () { return request('GET', '/api/admin/jobs'); },
     adminReset: function () { return request('POST', '/api/admin/reset'); },

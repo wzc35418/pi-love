@@ -80,6 +80,7 @@ async function testApi() {
   await run('get memory', () => api.getAiMemory(), 'GET', '/api/me/ai/memory');
   await run('import memory', () => api.importAiMemory('## 用户：lin'), 'POST', '/api/me/ai/memory/import', { content: '## 用户：lin' });
   await run('clear memory', () => api.clearAiMemory(), 'POST', '/api/me/ai/memory/clear');
+  await run('set ai harem mode', () => api.setAiHaremMode(true), 'POST', '/api/admin/ai-harem-mode', { enabled: true });
   await run('blocks', () => api.getBlocks(), 'GET', '/api/me/blocks');
   await run('questions', () => api.getQuestions(), 'GET', '/api/questions');
   await run('submit questions', () => api.submitAnswers({ Q01: 7, Q03: 0.8, Q06: ['interests.music'], Q11: '你好' }), 'POST', '/api/questions/answers', { answers: { Q01: 7, Q03: 0.8, Q06: ['interests.music'], Q11: '你好' } });
@@ -545,6 +546,10 @@ function testAdmin(V) {
   noForbidden(html, 'admin page');
   check(html.includes('存在感') && html.includes('卡片透明度') && html.includes('0.781') && html.includes('0.82') && html.includes('default') && html.includes('friends'), 'admin-only conversation dynamics + states render');
   check(html.includes('data-action="admin-settle"') && html.includes('data-action="admin-time-travel"') && html.includes('data-action="admin-refresh"') && html.includes('data-action="open-admin-reset"'), 'admin controls exist');
+  check(html.includes('id="ai-harem-mode"') && html.includes('data-input="ai-harem-mode"') && html.includes('爽文模式') && html.includes('仅管理端可见'), 'admin page exposes the hidden AI harem debug switch');
+  const haremData = Object.assign({}, data, { ai_harem_mode: true });
+  const haremHtml = V.admin(stateWith({ admin: { data: haremData, error: null, busy: false } }));
+  check(haremHtml.includes('id="ai-harem-mode"') && haremHtml.includes(' checked') && haremHtml.includes('已开启'), 'admin harem switch reflects enabled state');
   check(V.outcomeLabel('processed') === '已处理' && V.outcomeLabel('weird') === 'weird' && V.countsFor(job).length === 5 && V.countsFor({}).every((c) => c.value === 0), 'outcome helpers handle canonical and unknown codes safely');
   const backendCounts = { processed: 0, skipped_no_messages: 2, skipped_not_effective: 1, frozen: 0, failed: 0 };
   const nestedJob = { id: 'job_real', job_type: 'daily_settlement', day: '2026-12-26', status: 'succeeded', outcomes: [], counts: { skipped_no_consent: 1, outcome_totals: { processed: 3, skipped_no_messages: 0, skipped_not_effective: 1, frozen: 0, failed: 0 } } };

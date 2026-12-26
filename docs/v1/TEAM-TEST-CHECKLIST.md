@@ -184,6 +184,7 @@ python v1/run.py
 - [ ] 角色卡可切换（温柔大姐姐 / 知心大哥哥 / 可靠的前辈），可添加/删除自定义卡；删除后 aiconfig 同步移除
 - [ ] 角色卡上方「导出 memory」得到当前用户 memory 文件；「读取外部 memory」可导入当前用户段落；「清除 memory」弹出取消/红色确定按钮，确认后清除当前用户 memory 以及与「鲸鱼」的本地聊天记录
 - [ ] 关闭 AI 模拟后鲸鱼从推荐消失，给鲸鱼发消息返回 409 `ai_disabled`
+- [ ] 管理端「AI 调试 · 爽文模式」开关只管理员可见；开启后 aiconfig 出现好感度 100/100；用户说「想和你交朋友 / 想和你处对象」会直接进入朋友 / 对象关系模式；关闭后关系状态重置
 
 ---
 
@@ -304,7 +305,7 @@ python -m unittest discover -s v1/engine/tests -t .
 # 后端自测（应 36 tests OK）
 python -m unittest discover -s v1/backend/tests -t .
 
-# 前端 Node 自测（应 430 passed / 0 failed）
+# 前端 Node 自测（应 433 passed / 0 failed）
 node v1/web/qa/selftest.js
 
 # 所有前端 JS 语法检查
@@ -312,7 +313,7 @@ node --check v1/web/js/app.js; node --check v1/web/js/lab.js; node --check v1/we
 ```
 
 - [ ] `verify_v1.py` 末尾显示 `V1 QA RESULT: PASS`（**40 tests + 21/21 live checks**）
-- [ ] 三套 owner 自测数字符合：engine **56**、backend **36**、web **430**
+- [ ] 三套 owner 自测数字符合：engine **56**、backend **36**、web **433**
 - [ ] 重复运行 `verify_v1.py` 不因旧临时 DB/端口残留失败
 - [ ] 手动启动 `python v1/run.py` 默认端口可访问，不依赖 `verify_v1.py` 的临时环境
 - [ ] 运行测试后默认库 `v1/data/v1.sqlite3` 未被改动（校验文件大小/时间或直接打开看会话数不变）

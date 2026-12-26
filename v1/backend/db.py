@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS ai_settings (
     enabled    INTEGER NOT NULL DEFAULT 0,
     status     TEXT NOT NULL DEFAULT 'connected',
     role_card_id TEXT,
+    relation_mode TEXT NOT NULL DEFAULT 'default',
     updated_at TEXT NOT NULL
 );
 
@@ -256,6 +257,8 @@ def ensure_schema(db_path: Optional[Path | str] = None) -> Path:
         ai_columns = {row["name"] for row in conn.execute("PRAGMA table_info(ai_settings)").fetchall()}
         if "role_card_id" not in ai_columns:
             conn.execute("ALTER TABLE ai_settings ADD COLUMN role_card_id TEXT")
+        if "relation_mode" not in ai_columns:
+            conn.execute("ALTER TABLE ai_settings ADD COLUMN relation_mode TEXT NOT NULL DEFAULT 'default'")
         conn.commit()
     finally:
         conn.close()

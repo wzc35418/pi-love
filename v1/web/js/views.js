@@ -463,9 +463,16 @@
       }
     }
     var date = (recs.data && recs.data.date) || (me && me.logical_date) || '';
+    var expectation = me && me.relationship_expectation;
+    var expectationNote = expectation === 'friend_only'
+      ? '当前关系预期：只交朋友 —— 推荐里不会出现「期待发展关系」的人。'
+      : (expectation === 'romance_only'
+        ? '当前关系预期：期待发展关系 —— 推荐里不会出现「只交朋友」的人。'
+        : '');
     return frame(state, 'recommendations',
       '<div class="page-head"><div><h1>推荐</h1><p>' + (date ? '根据 ' + esc(date) + ' 的逻辑日期呈现' : '今天遇见的人') + '</p></div></div>' +
       '<div class="callout callout--rose" style="margin-bottom:12px;"><span class="callout__icon">' + icon('sparkle') + '</span><span>这里只展示彼此可能聊得来的线索，没有名次，也没有任何数字。聊起来，才知道。 </span></div>' +
+      (expectationNote ? '<div class="callout callout--mist" style="margin-bottom:12px;"><span class="callout__icon">' + icon('shield') + '</span><span>' + esc(expectationNote) + '</span></div>' : '') +
       body);
   }
 
@@ -745,12 +752,13 @@
       '<p class="note">默认开启，可随时关闭。开启后，你发出的消息会用于更新你自己的画像；只有双方都开启的会话才会计算卡片动态。关闭期间不更新，重新开启后会把结算窗口内关闭期间的消息补算进来。</p>' +
       '<div class="chat-actions"><button type="button" class="btn ' + (matchingOn ? 'btn--secondary' : 'btn--primary') + ' btn--small" data-action="toggle-matching">' + (matchingOn ? '关闭匹配' : '开启匹配') + '</button></div></section>' +
 
-      '<section class="card"><div class="section__head"><h2>关系预期</h2><span class="muted small">仅作参考或明确条件</span></div>' +
+      '<section class="card"><div class="section__head"><h2>关系预期</h2><span class="muted small">冲突时会直接排除推荐</span></div>' +
       '<div class="segment" role="group" aria-label="关系预期">' + expectOpts.map(function (o) {
         return '<button type="button" class="seg-btn' + (expectation === o.mode ? ' is-active' : '') + '" data-action="set-expectation" data-mode="' + o.mode + '" aria-pressed="' + (expectation === o.mode) + '">' +
           '<span class="seg-btn__dot" aria-hidden="true"></span><span><span class="seg-btn__title" style="display:block;">' + esc(o.title) + '</span>' +
           '<span class="seg-btn__desc" style="display:block;">' + esc(o.desc) + '</span></span></button>';
-      }).join('') + '</div></section>' +
+      }).join('') + '</div>' +
+      '<p class="note" style="margin-top:8px;">「只交朋友」不会推荐「期待发展关系」的人；「期待发展关系」不会推荐「只交朋友」的人；「顺其自然」不限制。修改后刷新推荐即可看到变化；已有会话仍可正常聊天。</p></section>' +
 
       '<section class="card"><div class="section__head"><h2>更想认识</h2><span class="muted small">仅作为轻轻的倾向</span></div>' +
       '<div class="pref"><input type="range" class="slider" data-input="pref-slider" min="0" max="1" step="0.05" value="' + esc(pref) + '" aria-label="更想相近到更想互补" aria-valuetext="' + esc(prefHint(pref)) + '">' +

@@ -117,6 +117,6 @@ python -m unittest discover -s v1/backend/tests -t .
 
 ## 自测与限制
 
-- 当前环境无 PostgreSQL/Docker；v1 由 **独立 QA 的 API 端到端 + Lab 权限/只读测试（39 tests）+ Node 前端自测（413）+ 真实启动 smoke（21 live checks）** 验收；owner 自测为 engine 56 / backend 35。
+- 当前环境无 PostgreSQL/Docker；v1 由 **独立 QA 的 API 端到端 + Lab 权限/只读测试（39 tests）+ Node 前端自测（414）+ 真实启动 smoke（21 live checks）** 验收；owner 自测为 engine 56 / backend 35。
 - Lead 已在本机用 **Edge headless + puppeteer-core** 实测主应用固定面板、聊天输入固定、390×844 移动端、Lab 五区与抽取预览，截图归档在 `docs/v1/screenshots/`（`docs/v1/verification-report.md` §8.3）。**人工触屏/滚动惯性与视觉偏好仍需你在本机过一遍**；真实的 `PI_LOVE_LLM_*` provider、`failed` outcome 与并发仍未验证（见最终报告 §8.5）。
 - 任何异常请先看终端输出与 `GET /api/admin/state` / jobs；删掉 `v1/data/v1.sqlite3` 或管理页重置可恢复初始 seed（会清空当前本地演示数据，包含你已创建的会话；请先确认）。

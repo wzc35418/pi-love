@@ -928,7 +928,14 @@
       try {
         var er = await api.setExpectation(mode);
         if (state.me) state.me.relationship_expectation = (er && er.mode) || mode;
-        showToast('关系预期已经更新。', 'ok');
+        showToast(
+          mode === 'friend_only'
+            ? '已设为「只交朋友」：推荐里不会出现期待发展关系的人。'
+            : (mode === 'romance_only'
+              ? '已设为「期待发展关系」：推荐里不会出现只交朋友的人。'
+              : '已设为「顺其自然」：关系预期不再排除任何人。'),
+          'ok'
+        );
         if (state.route.name === 'me') renderPreserveScroll();
       } catch (e) { throw e; }
       return;

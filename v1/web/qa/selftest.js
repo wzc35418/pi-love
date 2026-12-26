@@ -347,6 +347,8 @@ function testRecommendations(V) {
   const incomplete = stateWith({ me: { user: { id: 'new', display_name: '新用户', is_admin: false }, onboarding: { completed: false, answered_count: 2, total: 11 }, profile_summary: { public_tags: [], public_line: '' }, relationship_expectation: 'open', matching_preference: { stated_similarity: 0.5, updated_at: null }, logical_date: '2026-12-26' } });
   const incHtml = V.recommendations(incomplete);
   check(incHtml.includes('先完成问卷') && incHtml.includes('href="#/onboarding"'), 'incomplete users see an onboarding guide instead of recommendations');
+  const friendExp = stateWith({ me: Object.assign({}, ME, { relationship_expectation: 'friend_only' }), recs: s.recs });
+  check(V.recommendations(friendExp).includes('当前关系预期：只交朋友') && V.recommendations(friendExp).includes('不会出现「期待发展关系」的人'), 'recommendations explain the active relationship-expectation filter');
   const sd = stateWith({ recDetail: { data: { candidate_id: 'gu', display_name: '顾青柠', avatar_url: '/api/avatars/gu', profile_summary: { public_tags: ['阅读'], public_line: '喜欢阅读。' }, reasons: [{ type: 'common', label: '可能的共同点', text: '你们都喜欢音乐，可以从这里聊起。' }, { type: 'complement', label: '可能的互补点', text: 'TA 也喜欢烹饪，也许能带来一点新鲜感。' }] }, error: null } });
   const detail = V.recDetail(sd);
   check(detail.includes('可能的共同点') && detail.includes('可能的互补点') && detail.includes('reason--common') && detail.includes('reason--complement'), 'detail shows common + complement labels and styles');

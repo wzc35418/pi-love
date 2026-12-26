@@ -35,6 +35,10 @@ SEED_USERS: list[tuple[str, str, str, str]] = [
     ("chen", "陈予安", "写代码也读小说，偶尔打打游戏。", "#c18f8f"),
 ]
 SEED_USER_IDS = [u[0] for u in SEED_USERS]
+# Demo relationship expectations so the hard filter is visible:
+# lin (open) still sees everyone; switching lin to friend_only hides wen,
+# switching to romance_only hides bai.
+SEED_EXPECTATIONS = {"bai": "friend_only", "wen": "romance_only"}
 
 # Questionnaire answers (Q01–Q11).  Q11 (open text) is stored in the answer
 # table but never passed to the algorithm layer.
@@ -248,6 +252,12 @@ def seed_database(conn: sqlite3.Connection, *, trigger_source: str = "seed") -> 
             "INSERT INTO user_profiles (user_id, data_json, updated_at) VALUES (?, ?, ?)",
             (uid, db.json_dump(profile_data), now_iso),
         )
+        mode = SEED_EXPECTATIONS.get(uid)
+        if mode:
+            conn.execute(
+                "INSERT INTO user_expectations (user_id, mode, updated_at) VALUES (?, ?, ?)",
+                (uid, mode, now_iso),
+            )
 
     # --- conversations / messages / consent / friendship -------------------
     _insert_conversation(

@@ -214,6 +214,19 @@ class TestApiRedlines(V1Case):
         h = self.h
         lin = h.demo_client("lin")
         wen = h.demo_client("wen")
+        # seed demo: bai is friend_only, wen is romance_only; lin (open) sees both
+        ids_open = {x["candidate_id"] for x in lin.get("/api/recommendations").json()["items"]}
+        self.assertIn("bai", ids_open)
+        self.assertIn("wen", ids_open)
+        self.assertEqual(lin.put("/api/me/relationship-expectation", json={"mode": "friend_only"}).status_code, 200)
+        ids_friend = {x["candidate_id"] for x in lin.get("/api/recommendations").json()["items"]}
+        self.assertNotIn("wen", ids_friend, "friend_only excludes seeded romance_only wen")
+        self.assertIn("bai", ids_friend, "friend_only is compatible with seeded friend_only bai")
+        self.assertEqual(lin.put("/api/me/relationship-expectation", json={"mode": "romance_only"}).status_code, 200)
+        ids_romance = {x["candidate_id"] for x in lin.get("/api/recommendations").json()["items"]}
+        self.assertNotIn("bai", ids_romance, "romance_only excludes seeded friend_only bai")
+        self.assertIn("wen", ids_romance, "romance_only is compatible with seeded romance_only wen")
+        self.assertEqual(lin.put("/api/me/relationship-expectation", json={"mode": "open"}).status_code, 200)
         # default/valid expectation
         self.assertIn(lin.get("/api/me").json()["relationship_expectation"], ("open", "friend_only", "romance_only"))
         r = lin.put("/api/me/relationship-expectation", json={"mode": "friend_only"})

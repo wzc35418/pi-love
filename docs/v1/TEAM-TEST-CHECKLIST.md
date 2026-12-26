@@ -157,6 +157,8 @@ python v1/run.py
 
 - [ ] 我的 → 关系预期设置：`open` / `friend_only` / `romance_only` 可保存并刷新保持
 - [ ] `friend_only` 与 `romance_only` 的用户互不推荐；但已有会话仍可聊天
+- [ ] 种子演示：白露 `friend_only`、温以宁 `romance_only`；林夏（`open`）初始都能看到；林夏切 `friend_only` 后温以宁消失、白露保留；切 `romance_only` 后白露消失、温以宁保留
+- [ ] 推荐页在非 `open` 时显示当前关系预期过滤提示
 - [ ] 「更想相近 / 更想互补」倾向：0 / 0.5 / 1 保存成功；越界值被拒（422）
 - [ ] 调整倾向后推荐顺序有变化（新库可用林夏对比 0.0 / 1.0），不出现空推荐/报错
 - [ ] 关系预期与匹配倾向是两组独立设置，不互相覆盖
@@ -291,7 +293,7 @@ python -m unittest discover -s v1/engine/tests -t .
 # 后端自测（应 35 tests OK）
 python -m unittest discover -s v1/backend/tests -t .
 
-# 前端 Node 自测（应 413 passed / 0 failed）
+# 前端 Node 自测（应 414 passed / 0 failed）
 node v1/web/qa/selftest.js
 
 # 所有前端 JS 语法检查
@@ -299,7 +301,7 @@ node --check v1/web/js/app.js; node --check v1/web/js/lab.js; node --check v1/we
 ```
 
 - [ ] `verify_v1.py` 末尾显示 `V1 QA RESULT: PASS`（**39 tests + 21/21 live checks**）
-- [ ] 三套 owner 自测数字符合：engine **56**、backend **35**、web **413**
+- [ ] 三套 owner 自测数字符合：engine **56**、backend **35**、web **414**
 - [ ] 重复运行 `verify_v1.py` 不因旧临时 DB/端口残留失败
 - [ ] 手动启动 `python v1/run.py` 默认端口可访问，不依赖 `verify_v1.py` 的临时环境
 - [ ] 运行测试后默认库 `v1/data/v1.sqlite3` 未被改动（校验文件大小/时间或直接打开看会话数不变）

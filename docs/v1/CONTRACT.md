@@ -249,6 +249,7 @@
 | `chen` | 陈予安 | 林夏的推荐候选 |
 
 - 所有种子用户有头像颜色与首字、有一句公开摘要（由算法公共标签/模板生成）；种子答案用算法 fixtures 与合成答案组合，保证可推荐/有共同点/互补点理由。
+- 种子关系预期：`lin` 等默认 `open`；`bai` = `friend_only`、`wen` = `romance_only`，用于演示关系预期硬过滤（林夏切换 `friend_only` 时隐藏 `wen`，切换 `romance_only` 时隐藏 `bai`）。
 - 演示时间：seed 将 `logical_date` 设为**实际当天**（YYYY-MM-DD）；种子消息时间相对它生成；所有种子用户默认开启匹配：
   - `lin↔zhou`：消息每天 2–4 条，day-6..day-1（尽量多）；初始结算后 presence 高。
   - `lin↔su`：仅在 day-5 有 2 条消息；初始结算后 presence 低（展示淡化；不能消失）。

@@ -1224,6 +1224,30 @@ def _is_within(child: Path, parent: Path) -> bool:
         return False
 
 
+# Explicit media types for static assets. Do not rely solely on
+# mimetypes.guess_type(): on some Windows hosts the registry maps ``.js`` to
+# ``text/plain``, which makes browsers/tests reject the asset MIME.
+STATIC_MEDIA_TYPES = {
+    ".js": "application/javascript",
+    ".mjs": "application/javascript",
+    ".css": "text/css",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".json": "application/json",
+    ".map": "application/json",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff": "font/woff",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain",
+}
+
+
 async def static_files(request: Request) -> Response:
     web_root = Path(request.app.state.web_dir)
     raw_path = request.path_params.get("path", "") or ""
@@ -1231,7 +1255,10 @@ async def static_files(request: Request) -> Response:
     if rel:
         candidate = (web_root / rel).resolve()
         if _is_within(candidate, web_root) and candidate.is_file():
-            return FileResponse(candidate)
+            return FileResponse(
+                candidate,
+                media_type=STATIC_MEDIA_TYPES.get(candidate.suffix.lower()),
+            )
     index = web_root / "index.html"
     if index.is_file():
         return FileResponse(index, media_type="text/html; charset=utf-8")

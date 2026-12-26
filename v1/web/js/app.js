@@ -479,8 +479,8 @@
   }
   function bubbleDelay(text) {
     var length = String(text || '').replace(/\s/g, '').length;
-    if (length > 50) return 8000 + Math.floor(Math.random() * 2001);
-    if (length > 20) return 3000 + Math.floor(Math.random() * 2001);
+    if (length > 50) return 3000 + Math.floor(Math.random() * 2001);
+    if (length > 20) return 1000 + Math.floor(Math.random() * 2001);
     return 500 + Math.floor(Math.random() * 501);
   }
   function sleep(ms) {

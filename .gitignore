@@ -33,5 +33,5 @@ v1/**/__pycache__/
 .pip-cache/
 .tmp/
 
-# Upstream watcher generated reports (kept local so auto-pull stays clean)
+# Upstream watcher / DSH schedule generated reports (keep auto-pull working tree clean)
 docs/v1/upstream-watch/

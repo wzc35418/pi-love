@@ -89,6 +89,8 @@ python -m unittest discover -s v1/engine/tests -t .
 python -m unittest discover -s v1/backend/tests -t .
 ```
 
+**队友测试清单**：[`docs/v1/TEAM-TEST-CHECKLIST.md`](../docs/v1/TEAM-TEST-CHECKLIST.md)（含启动、账号、分工、逐项勾选、缺陷模板、回填表；建议用临时 DB 测试）。
+
 最终结果见 [`docs/v1/verification-report.md`](../docs/v1/verification-report.md)（v1.1 追加见 §8）；独立 QA 报告见 [`docs/v1/QA-REPORT.md`](../docs/v1/QA-REPORT.md)（§11 为 Lab + 固定面板）；接口契约见 [`docs/v1/CONTRACT.md`](../docs/v1/CONTRACT.md)；Lab 契约见 [`docs/v1/LAB.md`](../docs/v1/LAB.md)。v1.1 门禁：**39 tests + 21/21 live checks PASS**；真实浏览器截图在 [`docs/v1/screenshots/`](../docs/v1/screenshots/)。
 
 ## v1 与生产目标的已知偏差（诚实说明）

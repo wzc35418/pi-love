@@ -15,6 +15,7 @@ python v1/run.py
 
 - v1.1 已更新：**主应用为固定尺寸面板 + 内部滚动**（桌面 430×min(880, 视口−48)，移动端全屏）；**新增管理员算法调试台 `/lab.html`**：画像原始答案/维度 value+confidence、匹配 gate/C/K/S/π/plan、会话 dynamics 存储 vs 卡片/日特征/消息 eligible、抽取只读预览（不落库）、68 项参数与 41 维注册表。契约：[docs/v1/LAB.md](<docs/v1/LAB.md>)。
 - v1 使用说明与 5 分钟验收路径：[v1/README.md](<v1/README.md>)
+- 队友测试清单：[docs/v1/TEAM-TEST-CHECKLIST.md](<docs/v1/TEAM-TEST-CHECKLIST.md>)
 - 接口契约：[docs/v1/CONTRACT.md](<docs/v1/CONTRACT.md>)
 - 独立 QA 报告：[docs/v1/QA-REPORT.md](<docs/v1/QA-REPORT.md>)（§11 为 Lab + 固定面板）
 - Lead 最终验收报告：[docs/v1/verification-report.md](<docs/v1/verification-report.md>)（§8 为 v1.1；含真实 Edge headless 浏览器实测与截图）

@@ -997,12 +997,13 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("知心大哥哥", aic)
         self.assertIn("可靠的前辈", aic)
         self.assertIn("first_mes", aic)
-        self.assertIn("aiconfig-version: 4", aic)
+        self.assertIn("aiconfig-version: 5", aic)
         self.assertIn("【硬性输出规则】", aic)
         self.assertIn("反鱼八股", aic)
         self.assertIn("让用户来提问", aic)
         self.assertIn("多倾听、少盘问", aic)
         self.assertIn("这句话稳", aic)
+        self.assertIn("气泡拆分", aic)
         self.assertNotIn("sk-test-secret", aic)
         # an old/stale aiconfig is upgraded automatically on /api/me
         aic_path.write_text("# old aiconfig without role cards\n", encoding="utf-8")
@@ -1070,6 +1071,21 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("你好呀，我是鲸鱼", mem)
         self.assertGreaterEqual(mem.count("### "), 1)
 
+        # "|" separators from the LLM become separate whale bubbles
+        with mock.patch(
+            "v1.backend.ai.generate_reply_for_user",
+            return_value=("第一句。|第二句。|第三句。", None),
+        ):
+            r = self.client.post(f"/api/conversations/{cid}/messages", json={"body": "分几条说"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([x["body"] for x in r.json()["replies"]], ["第一句。", "第二句。", "第三句。"])
+        self.assertEqual(r.json()["reply"]["body"], "第一句。")
+        msgs = self.client.get(f"/api/conversations/{cid}/messages").json()["messages"]
+        self.assertEqual(
+            [m["sender_id"] for m in msgs],
+            ["lin", "whale", "lin", "whale", "whale", "whale"],
+        )
+
         # provider call receives aiconfig + previous memory as system context
         captured = {}
 
@@ -1093,6 +1109,7 @@ class BackendSelfTest(unittest.TestCase):
         self.assertIn("反鱼八股", system_text)
         self.assertIn("让用户来提问", system_text)
         self.assertIn("认同或不认同", system_text)
+        self.assertIn("用 | 分隔", system_text)
         self.assertEqual(captured["messages"][1]["content"], "第二轮消息")
         # stage directions are stripped even if the model ignores the prompt
         with mock.patch(
@@ -1102,6 +1119,7 @@ class BackendSelfTest(unittest.TestCase):
             reply, err = ai.generate_reply_for_user("lin", "你好", "sk-test-secret")
         self.assertIsNone(err)
         self.assertEqual(reply, "你好呀，今天怎么样？\n我挺想你的。")
+        self.assertEqual(ai.split_ai_reply("一|二｜三||"), ["一", "二", "三"])
         legacy = sqlite3.connect(":memory:")
         legacy.row_factory = sqlite3.Row
         legacy.execute("CREATE TABLE messages (id TEXT PRIMARY KEY, body TEXT, sender_id TEXT)")

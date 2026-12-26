@@ -140,7 +140,7 @@
 | GET | `/api/conversations?scope=active` | `scope`：`active`（默认，仅本人 state=active）/`history`（本人 hidden + ended）/`all`；返回 `{items:[ConversationCard]}` |
 | GET | `/api/conversations/{id}` | 参与者可读；返回 `ConversationCard`（即使 hidden/ended，用于直接链接） |
 | GET | `/api/conversations/{id}/messages?after_seq=0&limit=200` | 参与者可读；返回 `{messages:[{id,seq,sender_id,body,created_at}], last_seq}`，按 seq 升序；`after_seq` 为已见最大 seq |
-| POST | `/api/conversations/{id}/messages` | `{body, client_message_id?}`；`body` 去首尾空白后 1–2000 字；本人 state=ended → 409 `invalid_state_transition`（请先恢复）；hidden 仍可发送；屏蔽不禁止发送；返回 `{message:{...}}`。服务端 `seq=max+1`，客户端轮询可见 |
+| POST | `/api/conversations/{id}/messages` | `{body, client_message_id?}`；`body` 去首尾空白后 1–2000 字；本人 state=ended → 409 `invalid_state_transition`（请先恢复）；hidden 仍可发送；屏蔽不禁止发送；返回 `{message:{...}}`。若对方是 `whale` 且 AI 已启用，额外返回 `replies:[...]`（每条鲸鱼气泡）与兼容字段 `reply`（= `replies[0]`），失败时返回 `ai_error`。服务端 `seq=max+1`，客户端轮询可见 |
 | PUT | `/api/conversations/{id}/match-consent` | 兼容旧客户端的别名：把当前账号的匹配开关设为开启；返回 `ConsentView` |
 | DELETE | `/api/conversations/{id}/match-consent` | 兼容旧客户端的别名：把当前账号的匹配开关设为关闭；返回 `ConsentView`；不冻结/不删除已有派生 |
 | GET | `/api/conversations/{id}/topics` | 返回 `{topics:[{text}]}`，2–3 条安全话题模板；不读 LLM、不暴露隐私 |
@@ -213,12 +213,13 @@
 - **鲸鱼账号**：启用成功后懒创建固定用户 `whale`（显示名「鲸鱼」，非种子、非管理员、不可登录）。只有已启用 AI 模拟的用户能在推荐列表顶部看到鲸鱼；其详情可打开、可开始聊天；其他用户看不到也无法打开。
 - **aiconfig 文件**：位于当前 SQLite 数据库同目录（默认 `v1/data/aiconfig`）；按 `## 用户：<id>` 分段记录 AI 状态、关系预期、算法画像摘要与维度 value/confidence、聊天偏好（`stated_similarity`）、以及“扮演用户理想聊天对象”的角色指令。启用、每次 AI 对话前、关闭时都会刷新；关系预期/聊天偏好修改后也会刷新。
 - **角色卡**：沿用酒馆 AI（SillyTavern）V1/V2 字段：`name`、`description`、`personality`、`scenario`、`first_mes`、`mes_example`、`system_prompt`。内置三张卡为「温柔大姐姐」「知心大哥哥」「可靠的前辈」（参考公开酒馆角色卡改写，`source` 字段标注参考来源），初始默认使用「温柔大姐姐」；用户可切换、添加自定义卡、删除自己的自定义卡（内置卡不可删）。三张内置卡与当前用户的自定义卡都会写入该用户 aiconfig 段；删除自定义卡后 aiconfig 同步移除该卡信息，正在使用则回退到默认卡。
-- **扮演规则**：回复使用第一人称，只输出角色本人会在聊天里说出口的话；括号里的动作、神态、语气、心理、场景或旁白只供模型内部理解，禁止显示在会话里。aiconfig 会写入硬性输出规则（`aiconfig-version: 4`），后端还会在保存/返回回复前剥离全角/半角括号内容，避免模型忽略提示时把括号带进聊天。针对用户这次说的具体内容回应，表达自己的理解，并明确认同或不认同其观点及理由，可以温和地不同意，不要一味附和、和稀泥或复读。
+- **扮演规则**：回复使用第一人称，只输出角色本人会在聊天里说出口的话；括号里的动作、神态、语气、心理、场景或旁白只供模型内部理解，禁止显示在会话里。aiconfig 会写入硬性输出规则（`aiconfig-version: 5`），后端还会在保存/返回回复前剥离全角/半角括号内容，避免模型忽略提示时把括号带进聊天。针对用户这次说的具体内容回应，表达自己的理解，并明确认同或不认同其观点及理由，可以温和地不同意，不要一味附和、和稀泥或复读。
+- **多气泡拆分**：aiconfig 与系统提示要求模型在连发多条消息时用 `|` 分隔（也兼容全角 `｜`），普通句子不要使用 `|`；后端仅在鲸鱼回复中按 `|` 切分，每段作为独立的鲸鱼消息落库并返回 `replies`，从而在前端自然显示为多条气泡，不影响普通用户消息、其他会话或消息渲染规则。最多 6 条；超过上限时剩余内容合并进最后一条。memory.md 将该轮气泡内容按换行合并记录。
 - **对话节奏与反鱼八股**：多倾听、少盘问；不要连续追问或把聊天变成采访，大多数回复不提问，确实需要时最多问一个真正想知道的问题；让用户来提问，用户提问时先认真回答。用户不想回答时不要追问，可以换个话题或安静陪着。避免鱼八股：不要用无意义的前缀/后缀/语气词硬凑人味，不要主语后置，不要使用 `这句话稳`、`比之前的都重`、`我记下了`、`这个账我记住了`、`我不拦`、`你掂量`、`认下来`、`这话我收下了`、`声音没抖但比刚才稳` 等套路化金句及同类句式；用日常、具体、像真人的话。
 - **memory.md 文件**：位于同一目录；记录所有用户的 AI 聊天轮次，按 `## 用户：<id>` 分段，每轮包含时间、用户消息、鲸鱼回复。每次成功回复追加一轮。
 - **memory 工具**：AI 模拟区（角色卡上方）提供「导出 memory」「读取外部 memory」「清除 memory」；清除/导出/导入都只作用于当前用户的段落，其他用户的 memory 保留。清除前弹出确认弹窗（取消 / 红色确定按钮）；确认后同时删除当前用户与「鲸鱼」的本地会话、消息和派生动态，重新开聊即从空白开始。导入内容会在下一次 AI 回复时被读取；空内容、超长内容或文件含其他用户段但没有当前用户段时返回 422。
 - **API 上下文**：调用 DeepSeek 时，system prompt 会包含当前用户对应的 `aiconfig` 段与 `memory.md` 最近 20 轮；然后发送当前用户消息。AI 被要求像正常推荐用户一样问好、倾听、提问、回应，不暴露内部配置/分数/算法。
-- **聊天代理**：与 `whale` 的会话中，用户发送消息成功后，后端调用 DeepSeek 生成鲸鱼回复，作为鲸鱼消息落库并在响应中返回 `reply`（同时 1.2s 轮询也可看到）；调用失败时用户消息仍保留，响应带 `ai_error`，由前端 Toast 提示。
+- **聊天代理**：与 `whale` 的会话中，用户发送消息成功后，后端调用 DeepSeek 生成鲸鱼回复，按 `|` 切成多条鲸鱼消息落库，并在响应中返回 `replies`（同时 1.2s 轮询也可看到）；兼容字段 `reply` 为第一条气泡。调用失败时用户消息仍保留，响应带 `ai_error`，由前端 Toast 提示。
 - **关闭**：关闭后鲸鱼从推荐消失；已有会话/消息保留，继续发送返回 409 `ai_disabled`。重置演示数据会同时清除 `ai_settings`、`aiconfig` 与 `memory.md`。
 - **环境变量（可选）**：`PI_LOVE_AI_BASE_URL`（默认 `https://api.deepseek.com`）、`PI_LOVE_AI_MODEL`（默认 `deepseek-chat`）、`PI_LOVE_AI_DATA_DIR`（默认与当前 SQLite 同目录）。
 

@@ -942,29 +942,35 @@ async def post_message(request: Request) -> JSONResponse:
                     logger.exception("AI reply generation failed")
                     reply_text, ai_error = None, "鲸鱼暂时没有回复，请稍后再试。"
                 reply_text = (reply_text or "").strip()[:2000] or None
-                if reply_text:
+                reply_parts = ai.split_ai_reply(reply_text) if reply_text else []
+                if reply_parts:
                     now2 = db.logical_now(conn)
+                    replies = []
                     with conn:
                         row2 = conn.execute(
                             "SELECT next_message_seq FROM conversations WHERE id = ?", (cid,)
                         ).fetchone()
-                        seq2 = int(row2["next_message_seq"]) + 1
+                        seq2 = int(row2["next_message_seq"])
+                        for part in reply_parts:
+                            seq2 += 1
+                            mid2 = f"m_{cid}_{seq2:03d}"
+                            conn.execute(
+                                "INSERT INTO messages (id, conversation_id, sender_id, seq, body, client_message_id, created_at) "
+                                "VALUES (?, ?, ?, ?, ?, NULL, ?)",
+                                (mid2, cid, ai.WHALE_USER_ID, seq2, part, now2),
+                            )
+                            replies.append({
+                                "id": mid2,
+                                "seq": seq2,
+                                "sender_id": ai.WHALE_USER_ID,
+                                "body": part,
+                                "created_at": now2,
+                            })
                         conn.execute("UPDATE conversations SET next_message_seq = ? WHERE id = ?", (seq2, cid))
-                        mid2 = f"m_{cid}_{seq2:03d}"
-                        conn.execute(
-                            "INSERT INTO messages (id, conversation_id, sender_id, seq, body, client_message_id, created_at) "
-                            "VALUES (?, ?, ?, ?, ?, NULL, ?)",
-                            (mid2, cid, ai.WHALE_USER_ID, seq2, reply_text, now2),
-                        )
-                    payload["reply"] = {
-                        "id": mid2,
-                        "seq": seq2,
-                        "sender_id": ai.WHALE_USER_ID,
-                        "body": reply_text,
-                        "created_at": now2,
-                    }
+                    payload["replies"] = replies
+                    payload["reply"] = replies[0]
                     try:
-                        ai.append_memory(uid, body, reply_text, now2)
+                        ai.append_memory(uid, body, "\n".join(reply_parts), now2)
                     except Exception:  # noqa: BLE001
                         logger.exception("append AI memory failed")
                 elif ai_error:

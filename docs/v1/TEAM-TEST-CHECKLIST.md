@@ -179,6 +179,7 @@ python v1/run.py
 - [ ] 我的 → AI 模拟：未填 Key / 错 Key 提示「请输入正确api」；正确 Key 提示「接入成功」
 - [ ] 接入成功后推荐顶部出现「鲸鱼」；其他未启用账号看不到鲸鱼
 - [ ] 与鲸鱼聊天，用户消息与鲸鱼回复都会入库；鲸鱼回复由 DeepSeek 代理
+- [ ] 鲸鱼回复中使用 `|` 分隔的多条消息，会显示成多条独立气泡；普通用户消息不受影响
 - [ ] `aiconfig` 包含当前用户关系预期、画像、聊天偏好、默认三张角色卡与当前角色卡；`memory.md` 每轮追加记录
 - [ ] 角色卡可切换（温柔大姐姐 / 知心大哥哥 / 可靠的前辈），可添加/删除自定义卡；删除后 aiconfig 同步移除
 - [ ] 角色卡上方「导出 memory」得到当前用户 memory 文件；「读取外部 memory」可导入当前用户段落；「清除 memory」弹出取消/红色确定按钮，确认后清除当前用户 memory 以及与「鲸鱼」的本地聊天记录
@@ -303,7 +304,7 @@ python -m unittest discover -s v1/engine/tests -t .
 # 后端自测（应 36 tests OK）
 python -m unittest discover -s v1/backend/tests -t .
 
-# 前端 Node 自测（应 429 passed / 0 failed）
+# 前端 Node 自测（应 430 passed / 0 failed）
 node v1/web/qa/selftest.js
 
 # 所有前端 JS 语法检查
@@ -311,7 +312,7 @@ node --check v1/web/js/app.js; node --check v1/web/js/lab.js; node --check v1/we
 ```
 
 - [ ] `verify_v1.py` 末尾显示 `V1 QA RESULT: PASS`（**40 tests + 21/21 live checks**）
-- [ ] 三套 owner 自测数字符合：engine **56**、backend **36**、web **429**
+- [ ] 三套 owner 自测数字符合：engine **56**、backend **36**、web **430**
 - [ ] 重复运行 `verify_v1.py` 不因旧临时 DB/端口残留失败
 - [ ] 手动启动 `python v1/run.py` 默认端口可访问，不依赖 `verify_v1.py` 的临时环境
 - [ ] 运行测试后默认库 `v1/data/v1.sqlite3` 未被改动（校验文件大小/时间或直接打开看会话数不变）

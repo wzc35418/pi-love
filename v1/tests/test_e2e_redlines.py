@@ -1035,6 +1035,7 @@ class TestApiRedlines(V1Case):
         self.assertStatus(r, 200, "AI proxied chat")
         self.assertEqual(r.json()["reply"]["sender_id"], "whale")
         self.assertEqual(r.json()["reply"]["body"], "你好，我是鲸鱼。")
+        self.assertEqual([x["body"] for x in r.json()["replies"]], ["你好，我是鲸鱼。"])
         msgs, _ = self.messages(lin, cid)
         self.assertEqual([m["sender_id"] for m in msgs], ["lin", "whale"])
         mem = mem_path.read_text(encoding="utf-8")

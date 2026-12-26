@@ -59,7 +59,7 @@ python v1/run.py
 9. 关系预期：我的 → 设为 `friend_only`；让一个 `romance_only` 的候选（或另一演示账号）不再出现在推荐；聊天仍正常。
 10. 管理页（登录演示账号后底部/入口）：显示逻辑日期；「运行本日结算」→ 看 jobs 里 outcomes（processed / skipped_no_messages / skipped_not_effective / frozen / failed）；「时间旅行 +1 天」→ 再结算 → 苏小满卡片更淡；「重置演示数据」→ 恢复 seed。日志里有「未开启匹配不抽取；关闭后停止更新，重新开启会补算窗口内关闭期间的消息，已有派生保留」的说明。
 11. 注册新用户 → 11 题问卷（可跳过；Likert 1–7、滑块 0–1、多选、开放题）→ 画像摘要只读 → 推荐 → 聊天；没有修改画像入口。
-12. AI 模拟：我的 → 填入 DeepSeek API Key（缺失/错误提示「请输入正确api」，成功提示「接入成功」）→ 推荐顶部出现「鲸鱼」→ 开始聊天后鲸鱼由 API 回复；`aiconfig` 记录画像/关系预期/聊天偏好与角色卡，`memory.md` 每轮追加聊天记忆。角色卡默认「温柔大姐姐」，可切换「知心大哥哥 / 可靠的前辈」，也可添加/删除自定义角色卡（删除后 aiconfig 同步移除）。角色卡上方可「导出 memory」「读取外部 memory」「清除 memory」；清除会先弹红色确认按钮的弹窗，确认后同时清除当前用户 memory 与和「鲸鱼」的本地聊天记录（其他用户不受影响）。
+12. AI 模拟：我的 → 填入 DeepSeek API Key（缺失/错误提示「请输入正确api」，成功提示「接入成功」）→ 推荐顶部出现「鲸鱼」→ 开始聊天后鲸鱼由 API 回复；`aiconfig` 记录画像/关系预期/聊天偏好与角色卡，`memory.md` 每轮追加聊天记忆。角色卡默认「温柔大姐姐」，可切换「知心大哥哥 / 可靠的前辈」，也可添加/删除自定义角色卡（删除后 aiconfig 同步移除）。角色卡上方可「导出 memory」「读取外部 memory」「清除 memory」；清除会先弹红色确认按钮的弹窗，确认后同时清除当前用户 memory 与和「鲸鱼」的本地聊天记录（其他用户不受影响）。鲸鱼回复中可用 `|` 分隔多条消息，前端会显示为多条气泡。
 
 > 说明：演示使用**逻辑日期**（seed 当天 = 实际当天）。结算窗口为 `T-7..T-1`；所以当天新发的消息要在管理页「时间旅行 +1 天」后再运行结算才会进入窗口。这是刻意保留的「日结」语义，不是 bug。
 
@@ -122,6 +122,6 @@ python -m unittest discover -s v1/backend/tests -t .
 
 ## 自测与限制
 
-- 当前环境无 PostgreSQL/Docker；v1 由 **独立 QA 的 API 端到端 + Lab 权限/只读测试（40 tests）+ Node 前端自测（429）+ 真实启动 smoke（21 live checks）** 验收；owner 自测为 engine 56 / backend 36。
+- 当前环境无 PostgreSQL/Docker；v1 由 **独立 QA 的 API 端到端 + Lab 权限/只读测试（40 tests）+ Node 前端自测（430）+ 真实启动 smoke（21 live checks）** 验收；owner 自测为 engine 56 / backend 36。
 - Lead 已在本机用 **Edge headless + puppeteer-core** 实测主应用固定面板、聊天输入固定、390×844 移动端、Lab 五区与抽取预览，截图归档在 `docs/v1/screenshots/`（`docs/v1/verification-report.md` §8.3）。**人工触屏/滚动惯性与视觉偏好仍需你在本机过一遍**；真实的 `PI_LOVE_LLM_*` provider、`failed` outcome 与并发仍未验证（见最终报告 §8.5）。
 - 任何异常请先看终端输出与 `GET /api/admin/state` / jobs；删掉 `v1/data/v1.sqlite3` 或管理页重置可恢复初始 seed（会清空当前本地演示数据，包含你已创建的会话；请先确认）。

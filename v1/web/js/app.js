@@ -526,7 +526,8 @@
       var res = await api.sendMessage(id, body, genClientId());
       if (!(state.route && state.route.name === 'chat' && state.route.conversationId === id)) { sending = false; return; }
       if (res && res.message) {
-        var sentBatch = [res.message].concat(res.reply ? [res.reply] : []);
+        var replyBatch = Array.isArray(res.replies) ? res.replies : (res.reply ? [res.reply] : []);
+        var sentBatch = [res.message].concat(replyBatch);
         state.chat.messages = V.mergeMessages(state.chat.messages, sentBatch);
         state.ui.chatDraft = '';
         input.value = '';

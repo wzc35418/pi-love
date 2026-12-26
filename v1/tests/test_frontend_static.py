@@ -20,6 +20,13 @@ from v1.tests.qa_support import ROOT
 
 WEB = ROOT / "v1" / "web"
 RUNTIME_SUFFIXES = (".html", ".css", ".js")
+# v1.1: the Lab debug console is an admin-only page that intentionally renders internal
+# debug data (raw answers, dimension value/confidence, score/c/k/s, order_key, a7/l7).
+# It is NOT user-facing copy; docs/v1/LAB.md §0/§4.1/§6 require those values to be shown
+# only there. The "no score/confidence/answer wording" scan below therefore covers the
+# user-facing main app only; Lab static checks live in test_lab_static.py and Lab API
+# auth/redline regression live in test_lab_e2e.py.
+LAB_ONLY_ASSETS = {"lab.html", "css/lab.css", "js/lab.js"}
 
 
 def runtime_files() -> list[Path]:
@@ -117,7 +124,8 @@ class TestFrontendStatic(unittest.TestCase):
                           "fetch() to an external URL found")
 
     def test_no_scores_percentages_or_answer_leaks_in_ui_sources(self):
-        sources = read_runtime()
+        sources = {k: v for k, v in read_runtime().items() if k not in LAB_ONLY_ASSETS}
+        self.assertTrue(sources, "no user-facing runtime sources to scan")
         eng = re.compile(
             r'(?i)\b(?:score|match_score|total_score|confidence|order_key|rank_key|likert_value|'
             r'dimension_key|dimension_label|percent|percentage)\b')

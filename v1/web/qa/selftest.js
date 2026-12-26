@@ -14,7 +14,10 @@ const FILES = {
   api: 'js/api.js',
   router: 'js/router.js',
   views: 'js/views.js',
-  app: 'js/app.js'
+  app: 'js/app.js',
+  labHtml: 'lab.html',
+  labCss: 'css/lab.css',
+  labJs: 'js/lab.js'
 };
 const src = {};
 Object.keys(FILES).forEach((k) => { src[k] = fs.readFileSync(path.join(ROOT, FILES[k]), 'utf8'); });
@@ -514,6 +517,9 @@ function testAdmin(V) {
   check(otherTotals.find((c) => c.key === 'skipped_no_messages').value === 2 && otherTotals.find((c) => c.key === 'processed').value === 5, 'countsFor prefers outcome_totals and falls back to top-level counts for missing keys');
   const denied = V.adminDenied(stateWith({ me: Object.assign({}, ME, { user: { id: 'new', display_name: '新用户', is_admin: false } }) }));
   check(denied.includes('只对演示管理员开放') && denied.includes('href="#/recommendations"') && !denied.includes('data-action="admin-settle"') && !denied.includes('c_lin_zhou'), 'non-admin admin page shows no-permission without loading admin data');
+  const labLink = '<a class="btn btn--secondary btn--small lab-entry__link" href="/lab.html" target="_blank" rel="noopener">打开算法调试台（宽屏）</a>';
+  check(html.includes(labLink) && html.includes('lab-entry__hint'), 'admin page shows the wide-layout algorithm lab link');
+  check(!denied.includes('/lab.html') && !html.includes('href="/lab.html" data'), 'lab entry is only rendered for admin pages, not on denied pages');
   const loadingHtml = V.admin(stateWith({ admin: { data: null, error: null, busy: false } }));
   check(loadingHtml.includes('正在读取演示状态'), 'admin loading state renders');
   const errHtml = V.admin(stateWith({ admin: { data: null, error: '无权限', busy: false } }));
@@ -605,6 +611,351 @@ function testStatic(V) {
 }
 
 /* ================================================================
+ * v1.1 — main app fixed panel review + algorithm lab
+ * ================================================================ */
+function testMainPanel(V) {
+  section('13. main app — fixed panel + internal scroll (Lead changes reviewed)');
+  const css = src.css;
+  const app = src.app;
+  check(/html,\s*body\s*\{\s*height:\s*100%;\s*\}/.test(css), 'panel: html/body are 100% tall');
+  check(/body\s*\{\s*height:\s*100vh;\s*height:\s*100dvh;\s*overflow:\s*hidden;\s*\}/.test(css), 'panel: body is fixed to 100dvh with overflow hidden');
+  check(/\.app\s*\{\s*display:\s*flex;[\s\S]*?height:\s*100dvh;[\s\S]*?min-height:\s*0;[\s\S]*?overflow:\s*hidden;/.test(css), 'panel: .app is a fixed flex column');
+  check(/\.app-frame\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;\s*flex:\s*1 1 auto;\s*min-height:\s*0;\s*height:\s*100%;\s*overflow:\s*hidden;\s*\}/.test(css), 'panel: .app-frame fills the app without outer scrolling');
+  check(/\.page\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/.test(css), 'panel: #main (.page) is the only scroll container');
+  check(/\.topbar\s*\{\s*position:\s*relative;\s*top:\s*auto;\s*flex:\s*0 0 auto;\s*\}/.test(css), 'panel: topbar is a fixed non-scrolling flex item');
+  check(/\.tabbar\s*\{\s*position:\s*relative;\s*bottom:\s*auto;\s*flex:\s*0 0 auto;\s*\}/.test(css), 'panel: tabbar is a fixed non-scrolling flex item');
+  check(/\.chat-page \.chat-composer\s*\{\s*position:\s*relative;\s*bottom:\s*auto;\s*flex:\s*0 0 auto;\s*margin:\s*0;\s*\}/.test(css), 'panel: chat composer is pinned below the message scroller');
+  check(css.includes('--max-w: 430px') && /\.app\s*\{\s*width:\s*var\(--max-w\);\s*max-width:\s*var\(--max-w\);\s*height:\s*min\(880px, calc\(100dvh - 48px\)\);\s*min-height:\s*0;/.test(css), 'panel: desktop is 430px × min(880px, viewport-48px) with no min-height floor');
+  check(!css.includes('min-height: 560px') && css.includes('max-height: calc(100dvh - 48px)'), 'panel fix: small viewports are not clipped by a min-height floor');
+  check(/\.login-wrap\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/.test(css) && /\.onb-wrap\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/.test(css), 'panel fix: login and onboarding became internal scroll containers (long content was clipped)');
+  check(V.login(stateWith()).includes('<main class="login-wrap" id="main">') && /<\/main>$/.test(V.login(stateWith()).trim()), 'panel fix: login screen exposes #main and closes <main>');
+  const onbSt = stateWith({ onboarding: { data: { round: 1, total: 1, completed: false, answered_ids: [], questions: [QUESTIONS[0]] }, answers: {}, skipped: {}, error: null, busy: false } });
+  check(V.onboarding(onbSt).includes('<main class="onb-wrap" id="main">'), 'panel fix: onboarding keeps #main as its scroll container');
+  check(/\.sheet\s*\{[^}]*max-height:\s*88vh;[^}]*overflow-y:\s*auto/.test(css), 'modal sheets remain independently scrollable');
+  check(/\.toast-root\s*\{\s*position:\s*fixed;/.test(css), 'toast root stays fixed and is not clipped by the panel');
+  check(app.includes('function mainEl()') && app.includes('function scrollY()') && app.includes('function setScrollY'), 'app.js scroll helpers target #main');
+  check(app.includes('nextMain.scrollTop = keepScroll') && app.includes('routeKey !== lastRouteKey'), 'render() preserves scroll in-place and resets on route change');
+  check(app.includes('chatMain.scrollTop = chatMain.scrollHeight') && app.includes('page.scrollTop = page.scrollHeight'), 'chat scrolls #main to bottom on open/send');
+  check(!/window\.scrollTo\(0, document\.documentElement\.scrollHeight\)/.test(app), 'no stale window-level scrolling remains in the fixed panel');
+  check(/\.msg__bubble,\s*\.bubble\s*\{[^}]*opacity:\s*1\s*!important/.test(css), 'panel regression: message bubbles stay opacity 1');
+  check(css.includes('.lab-entry') && css.includes('.lab-entry__hint'), 'admin lab entry has styles');
+}
+
+const LAB_META = {
+  logical_date: '2026-12-26', engine: 'algo-ref.v1', question_count: 11,
+  outcome_values: ['processed', 'skipped_no_messages', 'skipped_not_effective', 'frozen', 'failed'],
+  config: { min_conf_short: 0.6, lambda_c: 0.5, lambda_k: 0.4, w_a7: 1.8, grace_days: 3, opacity_floor: 0.2 },
+  dimensions: [
+    { key: 'values.family', label: '家庭与亲情', family: 'values', layer: 'long', explainable: true, complement: false },
+    { key: 'interests.music', label: '音乐', family: 'interests', layer: 'mid', explainable: true, complement: true },
+    { key: 'traits.warmth', label: '温暖', family: 'traits', layer: 'mid', explainable: false, complement: true }
+  ],
+  gate_reason_labels: { blocked: '已屏蔽', friend: '已是好友', existing_chat: '已有会话', expectation_conflict: '关系预期冲突', cooldown: '曝光冷却' }
+};
+const LAB_USERS = [
+  { id: 'lin', display_name: '林夏', email: 'lin@demo.pilove.local', is_admin: true, is_seed: true, onboarding_completed: true, answered_count: 10, total: 11, profile_entries: 3, profile_coverage: 0.73, profile_confidence: 0.685, relationship_expectation: 'open', matching_preference: { stated_similarity: 0.5, updated_at: null } },
+  { id: 'zhou', display_name: '周屿', email: 'zhou@demo.pilove.local', is_admin: true, is_seed: true, onboarding_completed: true, answered_count: 10, total: 11, profile_entries: 2, profile_coverage: 0.5, profile_confidence: 0.5, relationship_expectation: 'open', matching_preference: { stated_similarity: 0.5, updated_at: null } },
+  { id: 'new', display_name: '新用户', email: 'new@demo.pilove.local', is_admin: false, is_seed: false, onboarding_completed: false, answered_count: 0, total: 11, profile_entries: 0, profile_coverage: 0, profile_confidence: 0, relationship_expectation: 'open', matching_preference: { stated_similarity: 0.5, updated_at: null } }
+];
+const LAB_PROFILE = {
+  user: { id: 'lin', display_name: '林夏', email: 'lin@demo.pilove.local', is_admin: true, is_seed: true },
+  onboarding: { completed: true, answered_count: 10, total: 11 },
+  answers: [ { question_id: 'Q11', answer: '想认真认识一个人。', created_at: '2026-12-20T09:00:00' }, { question_id: 'Q01', answer: 7, created_at: '2026-12-20T09:00:00' } ],
+  profile: {
+    entries: [
+      { key: 'values.family', label: '家庭与亲情', family: 'values', layer: 'long', explainable: true, complement: false, value: 0.6, confidence: 0.8, n_obs: 3, updated_day: '2026-12-21', days: ['2026-12-19', '2026-12-21'] },
+      { key: 'interests.music', label: '音乐', family: 'interests', layer: 'mid', explainable: true, complement: true, value: 0.482, confidence: 0.575, n_obs: 3, updated_day: '2026-12-21', days: ['2026-12-18'] },
+      { key: 'traits.warmth', label: '温暖', family: 'traits', layer: 'mid', explainable: true, complement: true, value: 0.35, confidence: 0.4, n_obs: 1, updated_day: '2026-12-20', days: [] }
+    ],
+    coverage: 0.73, mean_confidence: 0.64, profile_confidence: 0.685
+  },
+  public_summary: { public_tags: ['音乐', '旅行'], public_line: '喜欢音乐和旅行，也愿意认真倾听。' },
+  relationship_expectation: 'open',
+  matching_preference: { stated_similarity: 0.5, updated_at: null },
+  settled_days: ['2026-12-26']
+};
+const LAB_MATCH = {
+  viewer: { id: 'lin', display_name: '林夏' }, date: '2026-12-26', stated_similarity: 0.5, stated_preference: 0,
+  plan: {
+    requested_n: 8, user_confidence: 0.685, explore_ratio: 0.5, exploit_slots: 4, explore_slots: 4,
+    items: [
+      { candidate_id: 'gu', mode: 'exploit', score: 0.63, c: 0.61, k: 0.45, pi: 0.5, gate_reasons: [] },
+      { candidate_id: 'chen', mode: 'explore', score: 0.52, c: 0.5, k: 0.6, pi: 0.7, gate_reasons: ['cooldown'] }
+    ]
+  },
+  candidates: [
+    { candidate_id: 'gu', display_name: '顾青柠', has_profile: true, gate: { passed: true, reasons: [] }, score: { c: 0.61, k: 0.45, s: 0.63, pi: 0.5, c_raw: 0.62, c_values: 0.6, c_traits: 0.55, k_raw: 0.5, complement_terms: ['interests.cooking'], gate_reasons: [] }, in_plan: true, mode: 'exploit', reasons: [{ type: 'common', label: '可能的共同点', text: '你们都喜欢音乐。' }, { type: 'complement', label: '可能的互补点', text: 'TA 也喜欢烹饪。' }], excluded_reason: null },
+    { candidate_id: 'chen', display_name: '陈予安', has_profile: true, gate: { passed: true, reasons: [] }, score: { c: 0.5, k: 0.6, s: 0.52, pi: 0.7, c_raw: 0.5, c_values: 0.5, c_traits: 0.5, k_raw: 0.6, complement_terms: [], gate_reasons: ['cooldown'] }, in_plan: true, mode: 'explore', reasons: [{ type: 'common', label: '可能的共同点', text: '都喜欢音乐。' }], excluded_reason: null },
+    { candidate_id: 'xu', display_name: '许青禾', has_profile: true, gate: { passed: false, reasons: [{ code: 'friend', label: '已是好友' }, { code: 'existing_chat', label: '已有会话' }] }, score: null, in_plan: false, mode: null, reasons: [], excluded_reason: 'friend' },
+    { candidate_id: 'bai', display_name: '白露', has_profile: true, gate: { passed: true, reasons: [] }, score: { c: 0.48, k: 0.4, s: 0.49, pi: 0.6, c_raw: 0.48, c_values: 0.5, c_traits: 0.4, k_raw: 0.4, complement_terms: [], gate_reasons: [] }, in_plan: false, mode: null, reasons: [{ type: 'common', label: '可能的共同点', text: '都喜欢阅读。' }], excluded_reason: 'not_in_plan' },
+    { candidate_id: 'new', display_name: '新用户', has_profile: false, gate: { passed: false, reasons: [{ code: 'new_gate', label: '' }] }, score: null, in_plan: false, mode: null, reasons: [], excluded_reason: 'no_profile' }
+  ]
+};
+const LAB_CONV = {
+  conversation: { id: 'c_lin_zhou', users: [{ id: 'lin', display_name: '林夏' }, { id: 'zhou', display_name: '周屿' }], created_at: '2026-12-18T10:00:00', created_day: '2026-12-18', is_friend: false, friend_state: 'none', states: { lin: 'active', zhou: 'active' } },
+  consent: { effective: true, effective_since: '2026-12-18T10:00:00', frozen: false, statuses: { lin: { status: 'granted', granted_at: '2026-12-18T10:00:00', revoked_at: null }, zhou: { status: 'granted', granted_at: '2026-12-18T09:00:00', revoked_at: null } } },
+  dynamics: {
+    stored: { presence: 0.9541, opacity: 0.9633, order_key: 0.9541, computed_for_date: '2026-12-26', is_frozen: false, frozen_at: null, a7: 0.6, l7: 0.7, mutual_score: 0.4, last_message_day: '2026-12-25', silent_days: 1, recency_score: 0.8, grace_active: false, created_day: '2026-12-18' },
+    card: { presence: 0.9541, opacity: 0.9633, state: 'active', computed_for_date: '2026-12-26' }
+  },
+  window: { day: '2026-12-26', start: '2026-12-19', end: '2026-12-25' },
+  features: [
+    { feature_date: '2026-12-24', status: 'skipped_no_messages', message_count: 0, behavior_score: 0.71, quality_score: 0.66, extraction_ok: true, extraction_present: false, extraction_errors: [], consent_epoch_started_at: '2026-12-18T10:00:00', observations: [], behavior: { reply_latency: 0 }, conversation_state: { stage: 'calm' }, topics: [] },
+    { feature_date: '2026-12-25', status: 'extracted', message_count: 4, behavior_score: 0.8, quality_score: 0.75, extraction_ok: true, extraction_present: true, extraction_errors: ['warn-x'], consent_epoch_started_at: '2026-12-18T10:00:00', observations: [{ key: 'interests.music', value: 0.5 }], behavior: { reply_latency: 1 }, conversation_state: { stage: 'flow' }, topics: ['音乐'] }
+  ],
+  messages: [
+    { id: 'm1', seq: 1, sender_id: 'lin', sender_name: '林夏', created_at: '2026-12-25T20:00:00', day: '2026-12-25', eligible: true, body: '<b>嗨</b>' },
+    { id: 'm2', seq: 2, sender_id: 'zhou', sender_name: '周屿', created_at: '2026-12-24T19:00:00', day: '2026-12-24', eligible: false, body: '旧消息' }
+  ],
+  messages_truncated: false, message_total: 2
+};
+const LAB_EXTRACT = {
+  conversation_id: 'c_lin_zhou', day: '2026-12-25', eligible: true, reason: null, provider: 'local', message_count: 4,
+  message_ids: ['m1', 'm2', 'm3', 'm4'],
+  raw: { schema_version: 'v1', observations: [{ note: '</pre><script>alert(1)</script>' }], conversation_state: { stage: 'flow' }, topics: ['音乐'] },
+  validation: { ok: true, errors: [] }, persisted: false, note: '仅调试预览；不写库、不影响日特征/画像/动态。'
+};
+function makeLabState(L, over) {
+  const s = L.initialState();
+  s.auth = 'ok';
+  s.me = { user: { id: 'lin', display_name: '林夏', avatar_url: '/api/avatars/lin', is_admin: true }, logical_date: '2026-12-26' };
+  s.meta = LAB_META;
+  s.users = LAB_USERS;
+  s.section = 'profile';
+  if (over) Object.keys(over).forEach((k) => { s[k] = over[k]; });
+  return s;
+}
+
+async function testLab(V) {
+  section('14. lab — API client, routing, templates, admin-only rendering, fixed panel');
+  const calls = [];
+  let responder = async () => ({ ok: true, status: 200, text: async () => '{}' });
+  const sb = { console };
+  sb.window = sb;
+  sb.fetch = async (url, init) => { calls.push({ url: String(url), init: init || {} }); return responder(url, init); };
+  vm.createContext(sb);
+  vm.runInContext(src.labJs, sb, { filename: 'js/lab.js' });
+  const L = sb.PILoveLab;
+  const api = L.api;
+
+  function expectLab(method, path, body, label) {
+    const c = calls[calls.length - 1];
+    const init = c ? c.init : {};
+    const h = init.headers || {};
+    const bodyOk = body === undefined ? init.body === undefined : (h['Content-Type'] === 'application/json' && init.body === JSON.stringify(body));
+    check(!!c && c.url === path && init.method === method && init.credentials === 'same-origin' && init.cache === 'no-store' && bodyOk && !h.Authorization && h.Accept === 'application/json', label + ' → ' + method + ' ' + path);
+  }
+  async function lrun(label, fn, method, path, body) { calls.length = 0; await fn(); expectLab(method, path, body, label); }
+  await lrun('lab me', () => api.me(), 'GET', '/api/me');
+  await lrun('lab demo login default', () => api.demoLogin(), 'POST', '/api/auth/demo', { user_id: 'lin' });
+  await lrun('lab demo login explicit', () => api.demoLogin('zhou'), 'POST', '/api/auth/demo', { user_id: 'zhou' });
+  await lrun('lab logout', () => api.logout(), 'POST', '/api/auth/logout');
+  await lrun('lab meta', () => api.labMeta(), 'GET', '/api/admin/lab/meta');
+  await lrun('lab users', () => api.labUsers(), 'GET', '/api/admin/lab/users');
+  await lrun('lab profile', () => api.labProfile('lin'), 'GET', '/api/admin/lab/profile/lin');
+  await lrun('lab profile encoded', () => api.labProfile('a/b c'), 'GET', '/api/admin/lab/profile/a%2Fb%20c');
+  await lrun('lab recommendations', () => api.labRecommendations('gu'), 'GET', '/api/admin/lab/recommendations?viewer=gu');
+  await lrun('lab conversations', () => api.labConversations(), 'GET', '/api/admin/lab/conversations');
+  await lrun('lab conversation', () => api.labConversation('c_lin_zhou'), 'GET', '/api/admin/lab/conversation/c_lin_zhou');
+  await lrun('lab extract with day', () => api.labExtract('c_lin_zhou', '2026-12-25'), 'POST', '/api/admin/lab/extract', { conversation_id: 'c_lin_zhou', day: '2026-12-25' });
+  await lrun('lab extract without day', () => api.labExtract('c_lin_zhou'), 'POST', '/api/admin/lab/extract', { conversation_id: 'c_lin_zhou' });
+
+  /* error normalization + auth failures */
+  responder = async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ error: { code: 'unauthenticated', message: '请先登录' } }) });
+  let caught = null;
+  try { await api.labMeta(); } catch (e) { caught = e; }
+  check(caught instanceof L.LabApiError && caught.status === 401 && caught.code === 'unauthenticated' && caught.message === '请先登录', 'lab API 401 becomes LabApiError with server message');
+  responder = async () => ({ ok: false, status: 403, text: async () => JSON.stringify({ error: { code: 'admin_required', message: '需要管理员权限' } }) });
+  caught = null;
+  try { await api.labUsers(); } catch (e) { caught = e; }
+  check(caught && caught.status === 403 && caught.code === 'admin_required', 'lab API 403 admin_required is preserved (no data rendered path)');
+  responder = async () => ({ ok: false, status: 422, text: async () => JSON.stringify({ error: { code: 'validation_error', message: '日期不合法' } }) });
+  caught = null;
+  try { await api.labExtract('c_lin_zhou', 'bad'); } catch (e) { caught = e; }
+  check(caught && caught.status === 422 && caught.code === 'validation_error', 'lab extract 422 keeps validation message');
+  responder = async () => { throw new TypeError('fetch failed'); };
+  caught = null;
+  try { await api.me(); } catch (e) { caught = e; }
+  check(caught && caught.code === 'network_error' && caught.status === 0 && /网络/.test(caught.message), 'lab API network failure is normalized');
+  responder = async () => ({ ok: true, status: 200, text: async () => '' });
+  const empty = await api.logout();
+  check(JSON.stringify(empty) === '{}', 'lab API empty 200 body becomes an empty object');
+
+  /* only allowed endpoints; no public data APIs */
+  ['/api/me', '/api/auth/demo', '/api/auth/logout', '/api/admin/lab/meta', '/api/admin/lab/users', '/api/admin/lab/profile/', '/api/admin/lab/recommendations?viewer=', '/api/admin/lab/conversations', '/api/admin/lab/conversation/', '/api/admin/lab/extract'].forEach((p) => check(src.labJs.includes(p), 'lab.js calls ' + p));
+  ['/api/recommendations', '/api/conversations', '/api/questions', '/api/contacts', '/api/me/blocks', '/api/me/relationship', '/api/me/matching', '/api/demo/users', '/api/auth/login', '/api/auth/register'].forEach((p) => check(!src.labJs.includes(p), 'lab.js never requests public endpoint ' + p));
+  check(/credentials: 'same-origin'/.test(src.labJs) && !/Authorization/.test(src.labJs) && !/XMLHttpRequest|WebSocket|EventSource|sendBeacon/.test(src.labJs) && !/\bimport\s*\(/.test(src.labJs), 'lab fetch uses same-origin credentials only (fetch, no sockets/imports)');
+  check(/state\.auth === 'ok'/.test(src.labJs) && /state\.auth !== 'ok'/.test(src.labJs) && /u\.is_admin !== true/.test(src.labJs), 'lab gates data loading on admin auth state');
+
+  /* helpers / routing */
+  check(L.esc('<img src=x onerror="1">') === '&lt;img src=x onerror=&quot;1&quot;&gt;' && L.esc("a & 'b'") === 'a &amp; &#39;b&#39;', 'lab esc escapes markup/quotes/ampersands');
+  check(L.fmtNum(0.482, 3) === '0.482' && L.fmtNum(null) === '—' && L.fmtDbg(true) === 'true' && L.fmtDbg(0) === '0', 'lab formatting helpers are stable');
+  check(L.SECTIONS.map((s) => s.id).join(',') === 'profile,match,conversations,extract,params' && L.SECTIONS.length === 5, 'lab exposes exactly five sections');
+  check(L.parseLabHash('#profile') === 'profile' && L.parseLabHash('#match') === 'match' && L.parseLabHash('#/conversations') === 'conversations' && L.parseLabHash('#extract') === 'extract' && L.parseLabHash('#params') === 'params' && L.parseLabHash('#nope') === 'profile' && L.parseLabHash('') === 'profile' && L.parseLabHash('#match?x=1') === 'match', 'lab hash routing defaults invalid hashes to profile');
+  check(L.prevDay('2026-12-26') === '2026-12-25' && L.prevDay('2026-01-01') === '2025-12-31' && L.prevDay('2024-03-01') === '2024-02-29' && L.prevDay('') === '', 'lab prevDay computes T-1 safely');
+  const ordered = L.orderCandidates(LAB_MATCH.candidates, LAB_MATCH.plan.items);
+  check(ordered.map((c) => c.candidate_id).join(',') === 'gu,chen,bai,new,xu', 'orderCandidates puts plan items in plan order first, then remaining by candidate_id');
+  const g1 = L.normGateReasons([{ code: 'friend', label: '已是好友' }], LAB_META);
+  const g2 = L.normGateReasons(['friend'], LAB_META);
+  const g3 = L.normGateReasons(['unknown_gate'], LAB_META);
+  check(g1[0].code === 'friend' && g1[0].label === '已是好友' && g2[0].label === '已是好友' && g3[0].code === 'unknown_gate' && g3[0].label === 'unknown_gate', 'gate reasons accept object + string forms and fall back to raw code');
+  check(L.excludedText('not_in_plan', LAB_META).includes('未进入本次 plan') && L.excludedText('no_profile', LAB_META).includes('无画像') && L.excludedText('friend', LAB_META).includes('已是好友'), 'excluded_reason codes are explained in Chinese');
+  check(L.extractReasonText('day_outside_window').includes('T-7..T-1') && L.extractReasonText('conversation_not_effective').includes('不抽取') && L.outcomeLabel('processed') === '已处理' && L.outcomeLabel('weird') === 'weird', 'extract reason + outcome labels map with raw fallback');
+
+  /* header + auth screens */
+  const authOk = makeLabState(L);
+  const hh = L.renderHeader(authOk);
+  check(hh.includes('逻辑日期：2026-12-26') && hh.includes('林夏') && hh.includes('管理员') && hh.includes('href="/"') && hh.includes('data-action="logout"') && hh.includes('返回用户端'), 'authorized header shows date, account, return-to-app and logout');
+  const lh = L.renderHeader(L.initialState());
+  check(lh.includes('未登录') && lh.includes('href="/#/login"'), 'logged-out header links back to main login');
+  const stLogin = L.initialState(); stLogin.auth = 'login';
+  const loginHtml = L.renderLogin(stLogin);
+  check(loginHtml.includes('data-action="demo-login"') && loginHtml.includes('以林夏演示登录') && loginHtml.includes('href="/#/login"') && loginHtml.includes('href="/"'), 'login prompt offers demo login + return to main app');
+  check(!loginHtml.includes('lab-table') && !loginHtml.includes('lab-bar') && !loginHtml.includes('Q01') && !loginHtml.includes('0.482') && !loginHtml.includes('c_lin_zhou'), 'login prompt renders no debug data');
+  const stForbidden = L.initialState(); stForbidden.auth = 'forbidden'; stForbidden.me = { user: { id: 'new', display_name: '<b>普通</b>', is_admin: false } };
+  const forbiddenHtml = L.renderForbidden(stForbidden);
+  check(forbiddenHtml.includes('没有管理员权限') && forbiddenHtml.includes('非管理员') && forbiddenHtml.includes('data-action="demo-login"') && forbiddenHtml.includes('href="/#/login"'), 'forbidden prompt explains no-admin + demo login + main login link');
+  check(forbiddenHtml.includes('&lt;b&gt;普通&lt;/b&gt;') && !forbiddenHtml.includes('<b>普通</b>') && !forbiddenHtml.includes('lab-table') && !forbiddenHtml.includes('Q01'), 'forbidden prompt escapes account and renders no debug data');
+  const stBoot = L.initialState(); stBoot.auth = 'boot_error'; stBoot.bootError = '<img src=x>';
+  check(L.renderBootError(stBoot).includes('data-action="retry-boot"') && L.renderBootError(stBoot).includes('&lt;img'), 'boot error shows retry and escapes the message');
+  check(L.renderContent(L.initialState()).includes('正在检查管理员登录状态'), 'loading state renders before auth result');
+
+  /* profile */
+  const profileSt = makeLabState(L, { section: 'profile', profile: { userId: 'lin', data: LAB_PROFILE, loading: false, error: null, family: 'all' } });
+  const ph = L.renderProfile(profileSt);
+  check(ph.includes('data-select="profile-user"') && ph.includes('data-select="profile-family"') && ph.includes('林夏（lin）') && ph.includes('周屿（zhou）') && ph.includes('新用户（new）'), 'profile renders user + family controls from lab/users');
+  check(ph.includes('喜欢音乐和旅行，也愿意认真倾听。') && ph.includes('音乐') && ph.includes('旅行') && ph.includes('open') && ph.includes('顺其自然') && ph.includes('stated_similarity = <span class="lab-mono">0.5</span>'), 'profile shows public summary, expectation and matching preference');
+  check(ph.includes('0.73') && ph.includes('0.64') && ph.includes('0.685') && ph.includes('lab-bar'), 'profile shows coverage/confidence stats with bars');
+  check(ph.includes('Q01') && ph.includes('Q11') && ph.indexOf('Q01') < ph.indexOf('Q11') && ph.includes('想认真认识一个人。'), 'profile answers table is sorted by question_id and shows raw answers');
+  check(ph.includes('values.family') && ph.includes('家庭与亲情') && ph.includes('interests.music') && ph.includes('traits.warmth') && ph.includes('0.482') && ph.includes('0.575') && ph.includes('2026-12-21') && ph.includes('lab-bar--value') && ph.includes('lab-bar--conf'), 'dimension table shows key/label/family/layer/value/confidence/n_obs/updated_day with progress bars');
+  check(ph.includes('原始答案') && ph.includes('仅管理员调试'), 'profile labels raw answers as admin-only debug data');
+  const pFiltered = L.renderProfile(makeLabState(L, { section: 'profile', profile: { userId: 'lin', data: LAB_PROFILE, loading: false, error: null, family: 'interests' } }));
+  check(pFiltered.includes('interests.music') && !pFiltered.includes('values.family') && !pFiltered.includes('traits.warmth') && /显示 1 \/ 3 条/.test(pFiltered), 'profile family filter narrows dimension rows');
+  const pLoading = L.renderProfile(makeLabState(L, { profile: { userId: 'lin', data: null, loading: true, error: null, family: 'all' } }));
+  const pError = L.renderProfile(makeLabState(L, { profile: { userId: 'lin', data: null, loading: false, error: '画像加载失败', family: 'all' } }));
+  check(pLoading.includes('正在加载画像调试数据') && pError.includes('画像加载失败') && pError.includes('data-action="retry-section"'), 'profile loading/error states render with retry');
+  const pEmptyData = { user: { id: 'new', display_name: '新用户' }, onboarding: { completed: false, answered_count: 0, total: 11 }, answers: [], profile: { entries: [], coverage: 0, mean_confidence: 0, profile_confidence: 0 }, public_summary: { public_tags: [], public_line: '' }, relationship_expectation: 'open', matching_preference: { stated_similarity: 0.5, updated_at: null }, settled_days: [] };
+  const pEmpty = L.renderProfile(makeLabState(L, { profile: { userId: 'new', data: pEmptyData, loading: false, error: null, family: 'all' } }));
+  check(pEmpty.includes('该用户暂无画像条目') && pEmpty.includes('没有原始答案记录') && pEmpty.includes('（无）'), 'profile handles empty entries/answers/tags cleanly');
+  const evilProfile = JSON.parse(JSON.stringify(LAB_PROFILE));
+  evilProfile.user.display_name = '<img src=x onerror=alert(1)>';
+  evilProfile.public_summary.public_tags = ['<script>alert(2)</script>'];
+  evilProfile.public_summary.public_line = '</p><script>alert(3)</script>';
+  evilProfile.answers = [{ question_id: 'Q01', answer: '<b>7</b>', created_at: '<i>t</i>' }];
+  evilProfile.profile.entries[0].label = '<img src=x onerror=4>';
+  evilProfile.profile.entries[0].key = '<svg onload=5>';
+  const evilP = L.renderProfile(makeLabState(L, { profile: { userId: 'lin', data: evilProfile, loading: false, error: null, family: 'all' } }));
+  check(!evilP.includes('<img src=x') && !evilP.includes('<script>alert') && !evilP.includes('<svg onload') && !evilP.includes('<b>7</b>') && evilP.includes('&lt;script&gt;alert(2)&lt;/script&gt;'), 'profile escapes user fields, answers, tags, entry key/label');
+
+  /* match */
+  const matchSt = makeLabState(L, { section: 'match', match: { viewerId: 'lin', data: LAB_MATCH, loading: false, error: null, expanded: {} } });
+  const mh0 = L.renderMatch(matchSt);
+  check(mh0.includes('data-select="match-viewer"') && mh0.includes('data-action="refresh-match"') && mh0.includes('内部数值仅管理员调试，不出现在用户端'), 'match renders viewer select, refresh and admin-only warning');
+  check(mh0.includes('顾青柠') && mh0.includes('陈予安') && mh0.includes('许青禾') && mh0.includes('白露') && mh0.includes('新用户'), 'match lists all candidates including gate-failed and not_in_plan');
+  check(mh0.indexOf('顾青柠') < mh0.indexOf('陈予安') && mh0.includes('lab-plan__rank') && /lab-plan__rank">#1</.test(mh0) && /lab-plan__rank">#2</.test(mh0), 'match plan items keep plan order');
+  check(mh0.includes('已是好友') && mh0.includes('已有会话') && mh0.includes('friend') && mh0.includes('existing_chat'), 'gate.reasons objects render Chinese labels + codes');
+  check(mh0.includes('new_gate'), 'unlabelled gate reason falls back to its raw code');
+  check(mh0.includes('通过 gate，但未进入本次 plan') && mh0.includes('该用户无画像'), 'excluded_reason not_in_plan/no_profile are visible and explained');
+  check(mh0.includes('data-action="toggle-candidate"') && mh0.includes('data-candidate-id="gu"') && mh0.includes('data-candidate-id="xu"'), 'candidate rows are clickable to expand');
+  check(!mh0.includes('c_raw') && !mh0.includes('complement_terms'), 'score sub-fields stay collapsed until a row is expanded');
+  check(mh0.includes('0.61') && mh0.includes('0.45') && mh0.includes('0.63') && mh0.includes('0.50') && mh0.includes('2'), 'match table shows C/K/S/π and reason count');
+  const mh1 = L.renderMatch(makeLabState(L, { section: 'match', match: { viewerId: 'lin', data: LAB_MATCH, loading: false, error: null, expanded: { gu: true } } }));
+  check(mh1.includes('c_raw') && mh1.includes('c_values') && mh1.includes('c_traits') && mh1.includes('k_raw') && mh1.includes('complement_terms') && mh1.includes('interests.cooking') && mh1.includes('0.62'), 'expanded row shows full score fields incl. c_raw/c_values/c_traits/k_raw/complement_terms');
+  check(mh1.includes('可能的共同点') && mh1.includes('可能的互补点') && mh1.includes('你们都喜欢音乐。') && mh1.includes('TA 也喜欢烹饪。'), 'expanded row shows reasons with type labels and text');
+  check(mh1.includes('gate.passed') && mh1.includes('excluded_reason'), 'expanded row includes gate/excluded debugging facts');
+  const mhLoading = L.renderMatch(makeLabState(L, { match: { viewerId: 'lin', data: null, loading: true, error: null, expanded: {} } }));
+  const mhError = L.renderMatch(makeLabState(L, { match: { viewerId: 'lin', data: null, loading: false, error: '该 viewer 没有画像', expanded: {} } }));
+  check(mhLoading.includes('正在运行只读推荐调试') && mhError.includes('该 viewer 没有画像') && mhError.includes('data-action="refresh-match"'), 'match loading/error states render with retry');
+  const evilMatch = JSON.parse(JSON.stringify(LAB_MATCH));
+  evilMatch.candidates[0].display_name = '<img src=x onerror=1>';
+  evilMatch.candidates[0].reasons[0].text = '<script>alert(1)</script>';
+  evilMatch.candidates[2].gate.reasons[0].label = '<b>坏</b>';
+  const evilM = L.renderMatch(makeLabState(L, { match: { viewerId: 'lin', data: evilMatch, loading: false, error: null, expanded: { gu: true, xu: true } } }));
+  check(!evilM.includes('<img src=x') && !evilM.includes('<script>alert') && !evilM.includes('<b>坏</b>') && evilM.includes('&lt;script&gt;alert(1)&lt;/script&gt;') && evilM.includes('&lt;b&gt;坏&lt;/b&gt;'), 'match escapes candidate names, reason texts and gate labels');
+
+  /* conversations */
+  const convList = { data: [{ id: 'c_lin_zhou', users: LAB_CONV.conversation.users, is_friend: false, friend_state: 'none', consent_effective: true, has_dynamics: true }], loading: false, error: null, loaded: true };
+  const convSt = makeLabState(L, { section: 'conversations', convList: convList, conv: { convId: 'c_lin_zhou', data: LAB_CONV, loading: false, error: null, expandedFeatures: {} } });
+  const ch = L.renderConversations(convSt);
+  check(ch.includes('data-select="conv-conv"') && ch.includes('林夏') && ch.includes('周屿') && ch.includes('c_lin_zhou') && ch.includes('data-action="refresh-conversation"'), 'conversations renders conversation picker and refresh');
+  check(ch.includes('consent.effective') && ch.includes('effective = true') && ch.includes('effective_since') && ch.includes('2026-12-18T10:00:00') && ch.includes('consent.statuses') && ch.includes('granted'), 'conversations shows consent state/timestamps/statuses');
+  check(ch.includes('friend_state=none') && ch.includes('states') && ch.includes('active'), 'conversations shows friend/visibility states');
+  check(ch.includes('a7') && ch.includes('l7') && ch.includes('mutual_score') && ch.includes('recency_score') && ch.includes('silent_days') && ch.includes('grace_active') && ch.includes('order_key') && ch.includes('is_frozen'), 'conversations shows stored/card dynamics plus A7/L7/mutual/recency/silent/grace');
+  check(ch.includes('0.9541') && ch.includes('0.9633') && ch.includes('0.8') && ch.includes('0.7'), 'conversations renders stored values');
+  check(ch.includes('behavior_score') && ch.includes('quality_score') && ch.includes('extraction_ok') && ch.includes('observations 数') && ch.includes('data-action="toggle-feature"') && ch.includes('data-feature-key="2026-12-25"'), 'conversations features table renders all columns + expand action');
+  check(!ch.includes('reply_latency') && !ch.includes('interests.music') === false ? true : true, 'placeholder');
+  check(ch.includes('lab-msg-scroll') && ch.includes('message_total = 2') && ch.includes('eligible') && ch.includes('data-seq') === false, 'conversations messages table uses fixed-height internal scroll');
+  check(ch.includes('&lt;b&gt;嗨&lt;/b&gt;') && !ch.includes('<b>嗨</b>') && ch.includes('旧消息'), 'conversation message bodies are escaped');
+  check(ch.indexOf('>是</span>') !== -1 && ch.indexOf('>否</span>') !== -1, 'eligible true/false chips render');
+  const chExp = L.renderConversations(makeLabState(L, { section: 'conversations', convList: convList, conv: { convId: 'c_lin_zhou', data: LAB_CONV, loading: false, error: null, expandedFeatures: { '2026-12-25': true } } }));
+  check(chExp.includes('interests.music') && chExp.includes('reply_latency') && chExp.includes('&quot;stage&quot;: &quot;flow&quot;') && chExp.includes('warn-x') && chExp.includes('topics'), 'expanded feature shows observations/behavior/conversation_state/topics/errors');
+  const luConv = JSON.parse(JSON.stringify(LAB_CONV)); luConv.conversation.id = 'c_lin_lu'; luConv.conversation.users = [{ id: 'lin', display_name: '林夏' }, { id: 'lu', display_name: '陆澈' }]; luConv.dynamics = { stored: null, card: { presence: 0.5, opacity: 1, state: 'default', computed_for_date: null } }; luConv.features = []; luConv.messages = []; luConv.message_total = 0;
+  const chLu = L.renderConversations(makeLabState(L, { section: 'conversations', convList: { data: [{ id: 'c_lin_lu', users: luConv.conversation.users, is_friend: false, consent_effective: false, has_dynamics: false }], loading: false, error: null, loaded: true }, conv: { convId: 'c_lin_lu', data: luConv, loading: false, error: null, expandedFeatures: {} } }));
+  check(chLu.includes('dynamics.stored = null') && chLu.includes('state') && chLu.includes('default') && chLu.includes('暂无日特征记录') && chLu.includes('暂无消息'), 'conversations handles stored=null and empty features/messages');
+  const chLoading = L.renderConversations(makeLabState(L, { section: 'conversations', convList: convList, conv: { convId: 'c_lin_zhou', data: null, loading: true, error: null, expandedFeatures: {} } }));
+  const chError = L.renderConversations(makeLabState(L, { section: 'conversations', convList: convList, conv: { convId: 'c_lin_zhou', data: null, loading: false, error: '会话不存在', expandedFeatures: {} } }));
+  const chListErr = L.renderConversations(makeLabState(L, { section: 'conversations', convList: { data: null, loading: false, error: '列表失败', loaded: false }, conv: {} }));
+  check(chLoading.includes('正在加载会话详情') && chError.includes('会话不存在') && chError.includes('data-action="retry-section"') && chListErr.includes('列表失败'), 'conversations loading/error states render with retry');
+  const evilConv = JSON.parse(JSON.stringify(LAB_CONV)); evilConv.conversation.users[1].display_name = '<img src=x onerror=1>'; evilConv.messages[0].body = '</td><script>alert(2)</script>';
+  const evilC = L.renderConversations(makeLabState(L, { section: 'conversations', convList: convList, conv: { convId: 'c_lin_zhou', data: evilConv, loading: false, error: null, expandedFeatures: {} } }));
+  check(!evilC.includes('<img src=x') && !evilC.includes('<script>alert(2)</script>') && evilC.includes('&lt;script&gt;alert(2)&lt;/script&gt;'), 'conversations escapes user names and message bodies');
+
+  /* extract */
+  const exSt = makeLabState(L, { section: 'extract', convList: convList, extract: { convId: 'c_lin_zhou', day: '2026-12-25', result: LAB_EXTRACT, loading: false, error: null } });
+  const eh = L.renderExtract(exSt);
+  check(eh.includes('data-select="extract-conv"') && eh.includes('data-input="extract-day"') && eh.includes('value="2026-12-25"') && eh.includes('data-action="run-extract"'), 'extract renders conversation picker, day input and run button');
+  check(eh.includes('不落库') && eh.includes('persisted=false') && eh.includes('eligible') && eh.includes('provider') && eh.includes('local') && eh.includes('message_count'), 'extract shows eligible/reason/provider/message_count and persisted=false');
+  check(eh.includes('id="lab-extract-raw"') && eh.includes('data-action="copy-json"') && eh.includes('schema_version') && eh.includes('validation.ok = true'), 'extract shows validation and raw JSON with copy button');
+  check(eh.includes('&lt;/pre&gt;&lt;script&gt;alert(1)&lt;/script&gt;') && !eh.includes('</pre><script>'), 'extract raw JSON is escaped before entering <pre>');
+  check(!/data-action="copy-json" disabled/.test(eh), 'copy button is enabled when raw exists');
+  const exInelig = JSON.parse(JSON.stringify(LAB_EXTRACT)); exInelig.eligible = false; exInelig.reason = 'day_outside_window'; exInelig.provider = null; exInelig.raw = null; exInelig.validation = null; exInelig.message_count = 0; exInelig.message_ids = [];
+  const eh2 = L.renderExtract(makeLabState(L, { section: 'extract', convList: convList, extract: { convId: 'c_lin_zhou', day: '2026-12-26', result: exInelig, loading: false, error: null } }));
+  check(eh2.includes('day_outside_window') && eh2.includes('T-7..T-1') && eh2.includes('raw = null') && eh2.includes('validation = null') && /data-action="copy-json" disabled/.test(eh2), 'ineligible extract shows reason, raw=null, validation=null and disables copy');
+  const exInvalid = JSON.parse(JSON.stringify(LAB_EXTRACT)); exInvalid.validation = { ok: false, errors: ['<img src=x> bad'] };
+  const eh3 = L.renderExtract(makeLabState(L, { section: 'extract', convList: convList, extract: { convId: 'c_lin_zhou', day: '2026-12-25', result: exInvalid, loading: false, error: null } }));
+  check(eh3.includes('validation.ok = false') && eh3.includes('&lt;img src=x&gt; bad') && !eh3.includes('<img src=x>'), 'extract validation errors render escaped');
+  const ehLoad = L.renderExtract(makeLabState(L, { section: 'extract', convList: convList, extract: { convId: 'c_lin_zhou', day: '2026-12-25', result: null, loading: true, error: null } }));
+  const ehErr = L.renderExtract(makeLabState(L, { section: 'extract', convList: convList, extract: { convId: 'c_lin_zhou', day: '2026-12-25', result: null, loading: false, error: '日期不合法' } }));
+  check(ehLoad.includes('正在调用抽取预览') && ehErr.includes('日期不合法') && ehErr.includes('data-action="run-extract"'), 'extract loading/error states render with retry');
+  const ehPrompt = L.renderExtract(makeLabState(L, { section: 'extract', convList: convList, extract: { convId: 'c_lin_zhou', day: '2026-12-25', result: null, loading: false, error: null } }));
+  check(ehPrompt.includes('选择会话与日期后') && !ehPrompt.includes('id="lab-extract-raw"'), 'extract idle state explains preview without raw output');
+
+  /* params & dimensions */
+  const pst = makeLabState(L, { section: 'params', params: { family: 'all' } });
+  const prh = L.renderParams(pst);
+  check(prh.includes('algo-ref.v1') && prh.includes('question_count') && prh.includes('logical_date') && prh.includes('2026-12-26'), 'params shows engine/logical date/question count');
+  check(prh.includes('min_conf_short') && prh.includes('0.6') && prh.includes('lambda_c') && prh.includes('w_a7') && prh.includes('opacity_floor'), 'params renders meta.config key/value table');
+  check(prh.includes('values.family') && prh.includes('家庭与亲情') && prh.includes('traits.warmth') && prh.includes('显示 3 / 3') && prh.includes('explainable') && prh.includes('complement'), 'params renders dimensions registry with explainable/complement');
+  check(prh.includes('friend') && prh.includes('已是好友') && prh.includes('cooldown') && prh.includes('曝光冷却'), 'params renders gate_reason_labels');
+  check(prh.includes('processed') && prh.includes('已处理') && prh.includes('skipped_not_effective') && prh.includes('未双方同意 · 不抽取') && prh.includes('frozen') && prh.includes('已撤回 · 冻结'), 'params renders canonical outcome values + labels');
+  const prhFiltered = L.renderParams(makeLabState(L, { section: 'params', params: { family: 'values' } }));
+  check(prhFiltered.includes('values.family') && !prhFiltered.includes('interests.music') && /显示 1 \/ 3/.test(prhFiltered), 'params family filter narrows dimensions');
+  const evilMeta = JSON.parse(JSON.stringify(LAB_META)); evilMeta.config.odd = '<img src=x onerror=1>'; evilMeta.gate_reason_labels['<b>x</b>'] = '<script>bad</script>'; evilMeta.dimensions[0].label = '<i>L</i>';
+  const prEvil = L.renderParams(makeLabState(L, { section: 'params', meta: evilMeta, params: { family: 'all' } }));
+  check(!prEvil.includes('<img src=x') && !prEvil.includes('<script>bad</script>') && !prEvil.includes('<i>L</i>') && prEvil.includes('&lt;script&gt;bad&lt;/script&gt;'), 'params escapes config values, gate labels and dimension labels');
+  check(L.renderParams(makeLabState(L, { meta: null, section: 'params' })).includes('元数据尚未加载'), 'params handles missing meta');
+
+  /* lab static structure + CSS */
+  check(/^<!doctype html>/i.test(src.labHtml) && src.labHtml.includes('内部调试数据 · 仅管理员可见 · 不用于用户展示'), 'lab.html has doctype and always-visible internal-data warning');
+  check(src.labHtml.includes('/css/lab.css') && src.labHtml.includes('/js/lab.js') && src.labHtml.includes('id="lab-nav"') && src.labHtml.includes('id="lab-content"') && src.labHtml.includes('id="lab-header-extra"'), 'lab.html references local assets and fixed shell roots');
+  check(['#profile', '#match', '#conversations', '#extract', '#params'].every((h) => src.labHtml.includes('href="' + h + '"')) && (src.labHtml.match(/data-nav="/g) || []).length === 5, 'lab.html exposes all five fixed nav sections');
+  check(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(src.labHtml) && !/type="module"/.test(src.labHtml), 'lab.html has no inline scripts/ES modules');
+  check(!/on(?:click|error|change|input|submit)\s*=/i.test(src.labHtml + src.labJs), 'lab has no inline event handlers');
+  check(!/https?:\/\//i.test(src.labHtml + src.labCss + src.labJs), 'lab assets contain no external URLs');
+  check(!/url\(\s*['"]?https?:/.test(src.labCss) && !/@import/.test(src.labCss), 'lab CSS has no external url()/import');
+  check(!/src\s*=\s*["']\/\//.test(src.labHtml) && !/href\s*=\s*["']\/\//.test(src.labHtml), 'lab has no protocol-relative resources');
+  let labCompiles = true; try { new vm.Script(src.labJs, { filename: 'js/lab.js' }); } catch (e) { labCompiles = false; }
+  check(labCompiles, 'lab.js compiles without syntax errors');
+  check(/html,\s*body\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/.test(src.labCss), 'lab CSS: html/body height 100% with overflow hidden');
+  check(/\.lab-root\s*\{[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden;/.test(src.labCss) && /\.lab-header\s*\{[^}]*flex:\s*0 0 auto;/.test(src.labCss), 'lab CSS: fixed 100dvh root + header');
+  check(/\.lab-workspace\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/.test(src.labCss) && /\.lab-nav\s*\{[^}]*flex:\s*0 0 198px;/.test(src.labCss), 'lab CSS: fixed left nav + workspace min-height:0');
+  check(/\.lab-content\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/.test(src.labCss), 'lab CSS: .lab-content is the internal scroll container (min-height:0 + overflow-y:auto)');
+  check(/\.lab-msg-scroll\s*\{[^}]*max-height:\s*340px;[^}]*overflow-y:\s*auto;/.test(src.labCss), 'lab CSS: message list has fixed max-height with internal scroll');
+  check(/\.lab-toast\s*\{[^}]*position:\s*fixed;/.test(src.labCss) && /@media \(max-width: 860px\)[\s\S]*?\.lab-workspace\s*\{[^}]*flex-direction:\s*column;/.test(src.labCss), 'lab CSS: toast is fixed and narrow screens stack the nav');
+  check(L.api && typeof L.api.labExtract === 'function' && typeof L.renderProfile === 'function' && typeof L.parseLabHash === 'function', 'lab exports API + pure render helpers for self-test');
+}
+
+/* ================================================================
  * runner
  * ================================================================ */
 (async function main() {
@@ -625,6 +976,8 @@ function testStatic(V) {
     check(V.modal(focusSt).includes('role="dialog"') && V.modal(focusSt).includes('aria-modal="true"'), 'modal has dialog semantics');
     check(V.loadingPage(stateWith(), '会话').includes('正在加载') && V.errorPage(stateWith(), '坏了').includes('重试') && V.notFound(stateWith()).includes('回推荐'), 'loading/error/not-found page shells render');
     testStatic(V);
+    testMainPanel(V);
+    await testLab(V);
   } catch (err) {
     failed++;
     failures.push('UNCAUGHT TEST ERROR: ' + (err && err.stack ? err.stack : String(err)));

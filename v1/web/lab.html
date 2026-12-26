@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2E2A26">
+  <meta name="description" content="pi-love 本地演示版算法调试台（仅管理员可见的内部调试数据）">
+  <title>pi-love · 算法调试台</title>
+  <link rel="stylesheet" href="/css/lab.css">
+</head>
+<body class="lab-body">
+  <div class="lab-root">
+    <header class="lab-header">
+      <div class="lab-brand">
+        <span class="lab-brand__mark" aria-hidden="true">◈</span>
+        <div class="lab-brand__text">
+          <div class="lab-brand__title">pi-love <span>算法调试台</span></div>
+          <div class="lab-warning">内部调试数据 · 仅管理员可见 · 不用于用户展示</div>
+        </div>
+      </div>
+      <div class="lab-header__extra" id="lab-header-extra"><span class="lab-pill">正在检查登录状态…</span><a class="lab-btn lab-btn--ghost" href="/#/login">返回主应用</a></div>
+    </header>
+    <div class="lab-workspace">
+      <nav class="lab-nav" id="lab-nav" aria-label="调试台分区" hidden>
+        <div class="lab-nav__title">调试分区</div>
+        <a class="lab-nav__item" href="#profile" data-nav="profile"><span class="lab-nav__num">01</span><span class="lab-nav__text"><b>画像</b><small>公开摘要 / 原始答案 / 维度</small></span></a>
+        <a class="lab-nav__item" href="#match" data-nav="match"><span class="lab-nav__num">02</span><span class="lab-nav__text"><b>匹配</b><small>plan / 候选 / 打分展开</small></span></a>
+        <a class="lab-nav__item" href="#conversations" data-nav="conversations"><span class="lab-nav__num">03</span><span class="lab-nav__text"><b>会话</b><small>dynamics / features / 消息</small></span></a>
+        <a class="lab-nav__item" href="#extract" data-nav="extract"><span class="lab-nav__num">04</span><span class="lab-nav__text"><b>抽取</b><small>只读预览 · 不落库</small></span></a>
+        <a class="lab-nav__item" href="#params" data-nav="params"><span class="lab-nav__num">05</span><span class="lab-nav__text"><b>参数与维度</b><small>config / registry / labels</small></span></a>
+      </nav>
+      <main class="lab-content" id="lab-content" tabindex="-1">
+        <div class="lab-auth"><p class="lab-auth__sub">正在加载调试台…</p></div>
+        <noscript><div class="lab-error-box">算法调试台需要启用 JavaScript。</div></noscript>
+      </main>
+    </div>
+  </div>
+  <div id="lab-toast" class="lab-toast" role="status" aria-live="polite"></div>
+  <script src="/js/lab.js"></script>
+</body>
+</html>

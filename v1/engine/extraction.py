@@ -503,18 +503,22 @@ def _safe_raw_from_result(
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
-def extract_for_day(
+def extract_for_day_with_provider(
     conversation_id: str,
     day: date,
     messages: Sequence[dict],
     user_ids: Sequence[str],
-) -> Dict[str, Any]:
-    """Return a schema-valid extraction object for one conversation-day.
+) -> Tuple[Dict[str, Any], str]:
+    """Same as ``extract_for_day`` but also returns the provider actually used.
 
-    Evidence ids are restricted to the ids of ``messages`` supplied for that
-    day (the effective ``input_message_ids``). The returned dict has no
-    top-level ``input_message_ids`` key (see module docstring). Always returns
-    a locally valid result even when an optional LLM is configured but fails.
+    Returns ``(raw, provider)`` where ``provider`` is ``"llm"`` only when an
+    LLM call was configured, succeeded, produced a validated raw object and
+    that object was actually returned (after safe-family filtering). In every
+    other case — LLM not configured, empty messages, network/parse/validation
+    failure — the deterministic local result is returned with provider
+    ``"local"``.
+
+    Reads/writes no database and mutates none of its arguments.
     """
     day_value = coerce_date(day)
     participants: List[str] = []
@@ -556,11 +560,30 @@ def extract_for_day(
                     input_message_ids=input_ids,
                 )
                 if check.ok:
-                    return raw
+                    return raw, "llm"
         except Exception:
             # Optional provider must never block settlement; use local result.
             pass
-    return local
+    return local, "local"
+
+
+def extract_for_day(
+    conversation_id: str,
+    day: date,
+    messages: Sequence[dict],
+    user_ids: Sequence[str],
+) -> Dict[str, Any]:
+    """Return a schema-valid extraction object for one conversation-day.
+
+    Evidence ids are restricted to the ids of ``messages`` supplied for that
+    day (the effective ``input_message_ids``). The returned dict has no
+    top-level ``input_message_ids`` key (see module docstring). Always returns
+    a locally valid result even when an optional LLM is configured but fails.
+    """
+    raw, _provider = extract_for_day_with_provider(
+        conversation_id, day, messages, user_ids
+    )
+    return raw
 
 
 __all__ = [
@@ -569,4 +592,5 @@ __all__ = [
     "SAFE_OBSERVATION_FAMILIES",
     "SCHEMA_VERSION",
     "extract_for_day",
+    "extract_for_day_with_provider",
 ]

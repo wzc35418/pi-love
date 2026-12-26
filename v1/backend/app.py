@@ -24,9 +24,10 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from . import db, seed, services
+from . import db, lab, seed, services
 from . import engine_bridge as engine
 from .engine_bridge import EngineUnavailable
+from .lab import LabError
 from .sanitize import scan_public
 from .security import (
     COOKIE_MAX_AGE,
@@ -66,6 +67,10 @@ async def api_error_handler(request: Request, exc: ApiError) -> JSONResponse:
     if exc.errors:
         err["errors"] = exc.errors
     return JSONResponse({"error": err}, status_code=exc.status)
+
+
+async def lab_error_handler(request: Request, exc: LabError) -> JSONResponse:
+    return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status)
 
 
 async def engine_unavailable_handler(request: Request, exc: EngineUnavailable) -> JSONResponse:
@@ -1145,6 +1150,65 @@ async def admin_export(request: Request) -> JSONResponse:
 
 
 # ---------------------------------------------------------------------------
+# Admin lab (docs/v1/LAB.md) — admin-only debug views; internal values allowed
+# ---------------------------------------------------------------------------
+
+async def admin_lab_meta(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        require_admin(request, conn)
+        return admin_json(lab.lab_meta(conn))
+
+
+async def admin_lab_users(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        require_admin(request, conn)
+        return admin_json(lab.lab_users(conn))
+
+
+async def admin_lab_profile(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        require_admin(request, conn)
+        return admin_json(lab.lab_profile(conn, request.path_params.get("user_id", "")))
+
+
+async def admin_lab_recommendations(request: Request) -> JSONResponse:
+    viewer = request.query_params.get("viewer")
+    with open_conn(request) as conn:
+        require_admin(request, conn)
+        if not isinstance(viewer, str) or not viewer.strip():
+            raise ApiError(422, "validation_error", "viewer 不能为空")
+        return admin_json(lab.lab_recommendations(conn, viewer.strip()))
+
+
+async def admin_lab_conversations(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        require_admin(request, conn)
+        return admin_json(lab.lab_conversations(conn))
+
+
+async def admin_lab_conversation(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        require_admin(request, conn)
+        return admin_json(
+            lab.lab_conversation(conn, request.path_params.get("conversation_id", ""))
+        )
+
+
+async def admin_lab_extract(request: Request) -> JSONResponse:
+    with open_conn(request) as conn:
+        require_admin(request, conn)
+        data = await read_json(request)
+        cid = data.get("conversation_id")
+        if not isinstance(cid, str) or not cid.strip():
+            raise ApiError(422, "validation_error", "conversation_id 不能为空")
+        # day is optional (None/omitted -> logical_date); an explicit empty or
+        # malformed value is a validation error (422), not a silent default.
+        raw_day = data.get("day")
+        day = parse_date_str(raw_day, "day") if raw_day is not None else db.logical_date(conn)
+        return admin_json(lab.lab_extract(conn, cid.strip(), day))
+
+
+# ---------------------------------------------------------------------------
 # Static hosting / catch-all
 # ---------------------------------------------------------------------------
 
@@ -1229,6 +1293,14 @@ ROUTES = [
     Route("/api/admin/jobs", admin_jobs, methods=["GET"]),
     Route("/api/admin/reset", admin_reset, methods=["POST"]),
     Route("/api/admin/export", admin_export, methods=["GET"]),
+    # admin lab (docs/v1/LAB.md) — admin-only, internal debug values allowed
+    Route("/api/admin/lab/meta", admin_lab_meta, methods=["GET"]),
+    Route("/api/admin/lab/users", admin_lab_users, methods=["GET"]),
+    Route("/api/admin/lab/profile/{user_id}", admin_lab_profile, methods=["GET"]),
+    Route("/api/admin/lab/recommendations", admin_lab_recommendations, methods=["GET"]),
+    Route("/api/admin/lab/conversations", admin_lab_conversations, methods=["GET"]),
+    Route("/api/admin/lab/conversation/{conversation_id}", admin_lab_conversation, methods=["GET"]),
+    Route("/api/admin/lab/extract", admin_lab_extract, methods=["POST"]),
     # /api/* must never fall back to the SPA
     Route("/api/{rest:path}", api_not_found, methods=ALL_METHODS),
     # static SPA (v1/web at site root)
@@ -1254,6 +1326,7 @@ def create_app(*, db_path: Optional[str | Path] = None, seed_on_start: Optional[
     app.state.db_path = resolved_db
     app.state.web_dir = WEB_DIR
     app.add_exception_handler(ApiError, api_error_handler)
+    app.add_exception_handler(LabError, lab_error_handler)
     app.add_exception_handler(EngineUnavailable, engine_unavailable_handler)
     app.add_exception_handler(StarletteHTTPException, generic_error_handler)
     app.add_exception_handler(Exception, generic_error_handler)

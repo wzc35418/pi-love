@@ -6,6 +6,8 @@
 > 验收范围：独立端到端 API 验收（A–G）、红线断言、前端静态检查、真实进程启动 smoke
 > 只写范围：`v1/tests/**`、`scripts/verify_v1.py`、`docs/v1/QA-REPORT.md`（运行日志与临时 DB 在 gitignored 的 `.tmp/`）
 > 未修改任何实现文件；未 git commit；`docs/v1/verification-report.md` 由 Lead 编写
+>
+> **v1.1 追加（Lab 算法调试台 + 固定面板，task-17，2026-12-26 下午）：见文末 §11。** 本文 §1–§10 是 v1.0 验收记录（26 tests / 12 live checks / engine 32 / backend 25 / web 252），保留原样；v1.1 最终门禁为 **39 tests + 21 live checks**（见 §11）。
 
 ---
 
@@ -337,3 +339,149 @@ python scripts/verify_v1.py --json .tmp/v1-qa-summary.json
 - **交接**：请 Lead 在 `docs/v1/verification-report.md` 中记录最终数字、缺陷关闭表、人工走查（390px 浏览器主路径）与已知限制/未验证项；task-13 完成。
 
 — redline-reviewer（独立 QA），2026-12-26
+
+---
+
+# 11. v1.1（Lab 算法调试台 + 固定面板）独立验收（task-17）
+
+> 验收人：**redline-reviewer**（独立 QA；不参与实现）
+> 日期：2026-12-26（下午）
+> 依据：`docs/v1/LAB.md`（Lead 更新版：`gate.reasons` 为对象数组 `[{code,label}]`、`excluded_reason` 为 code 字符串、`plan.items[].gate_reasons` / `score.gate_reasons` 为 code 字符串数组；profile 示例为 lin 实际 entries 26 / coverage 1.0 / confidence ≈0.781）；主应用固定面板基线 commit `74e2783` + Lead/UX 后续小视口修复（未 commit）
+> 只写范围：`v1/tests/**`、`scripts/verify_v1.py`、`docs/v1/QA-REPORT.md`（+ gitignored `.tmp/` 日志/临时 DB）；**未改实现、未 commit**
+> v1.0 章节（§1–§10）保持原样；本 §11 是追加验收记录
+
+## 11.1 最终结论
+
+## 通过（v1.1 Lab + 固定面板 · 独立验收）
+
+- **最终门禁**（`python scripts/verify_v1.py --json .tmp/v1.1-qa-summary.json`，exit 0；**2026-12-26 15:11:35 → 15:12:56**）：
+  - 独立 unittest（`v1/tests`）：**39 tests PASS**，0 failures / 0 errors / 0 skipped（22.4s）
+    - v1.0 回归 26：`test_e2e_api` 6 + `test_e2e_redlines` 15 + `test_frontend_static` 5
+    - v1.1 新增 13：`test_lab_e2e` **9** + `test_lab_static` **4**
+  - 真实 `python v1/run.py` 启动 smoke（临时 DB + 临时端口）：**21/21 live checks PASS**（v1.0 12 项 + v1.1 Lab 9 项）
+  - Owner 自测（信息性，不计入门禁）：engine **56** tests OK / backend **33** tests OK / web selftest **403 passed, 0 failed**
+- **缺陷**：无未关闭的阻断/重要/提示缺陷。v1.1 发现并关闭 **1 个提示级**缺陷（Lab `extract` 输入校验，见 §11.6）；另有 2 条静态断言失败属 QA 测试自身期望问题（非产品缺陷，已修正，见 §11.6.2）。
+- **结论**：Lab（7 个 admin-only 端点 + `/lab.html` 控制台）在 `docs/v1/LAB.md` 与公共红线（分数/答案/内部字段不得进入公开 DTO 或用户端）范围内通过独立验收；主应用固定面板 CSS 与 `/lab.html` 入口通过静态与真实启动验证。**人工浏览器目视（Lab 宽屏五区、固定面板滚动惯性、390px）仍待 Lead 走查**（见 §11.8）。
+
+**产物**：摘要 `.tmp/v1.1-qa-summary.json`；完整输出 `.tmp/verify_v1_v11_run3.txt`；owner 自测日志 `.tmp/verify-v1-owner-*.log`；unittest 明细 `.tmp/verify-v1-unittest-*.log`。临时 DB 已清理。
+
+## 11.2 交付物与改动范围（仅 QA 范围）
+
+| 文件 | v1.1 变更 |
+| --- | --- |
+| `v1/tests/test_lab_e2e.py` | **新增**（9 tests）：Lab 权限/不泄露、meta/users、profile、recommendations（gate/plan/与公开顺序一致）、conversations/详情、eligible 矩阵、extract 预览与不落库、公开 DTO 红线回归 + 无副作用、`/lab.html` 真实服务与本地资源 |
+| `v1/tests/test_lab_static.py` | **新增**（4 tests）：lab 资源/文案/五区/登录提示、无 inline handler + `innerHTML`/`esc` 注入防护 + boot 管理员门控、Lab 固定视口 + 内部滚动 CSS、主应用固定面板 CSS + `#main` 滚动 + login/onb 内滚 + 气泡 opacity 1 + admin 页 `/lab.html` 链接（唯一、顶部、新标签、noopener） |
+| `v1/tests/test_frontend_static.py` | 仅一处范围调整：v1.0 的「用户端文案无 score/confidence/答案」扫描**排除 Lab 三件套**（`lab.html` / `css/lab.css` / `js/lab.js`，LAB.md 明确 Lab 是管理员内部调试页，需展示原始答案/维度 value+confidence/score/order_key/a7/l7）；**保留**对全部 JS 的 `node --check`、对全部运行时文件的无外网检查、气泡/卡片 opacity 检查；公开 API 的禁出扫描在 `test_lab_e2e` 保持不变 |
+| `scripts/verify_v1.py` | 启动 smoke 增加 **9 项 Lab live checks**（见 §11.3）；docstring/标题更新；门禁逻辑不变（仅 1+2 全过才 exit 0） |
+| `docs/v1/QA-REPORT.md` | 追加本 §11 + 文首指针；§1–§10 保留 |
+
+未修改：`v1/backend/**`、`v1/engine/**`、`v1/web/**`、`v1/run.py`、`docs/v1/LAB.md`、`docs/v1/verification-report.md`、`docs/v1/CONTRACT.md`；未 git commit。
+
+## 11.3 启动 smoke 新增的 9 项 Lab live checks（真实 `python v1/run.py`）
+
+1. `GET /lab.html` → 200 HTML 且是独立页面（≠ index 回退），引用的 `/css/lab.css`、`/js/lab.js` 均 200
+2. 未登录 `GET /api/admin/lab/meta` → 401 `unauthenticated`
+3. 新注册非管理员 → `GET /api/admin/lab/meta` → 403 `admin_required`，错误体只含 `error` 且不含 `entries`/`"score"`
+4. lin `GET /api/admin/lab/meta` → 200：`dimensions` 恰 41；`config` 含 LAB 全部 24 个关键键；`gate_reason_labels` 含 8 个必需键
+5. lin `GET /api/admin/lab/users` → 200：10 个种子用户、每项有 lab-only 邮箱、lin 为 admin、含 profile 统计字段
+6. lin `GET /api/admin/lab/recommendations?viewer=lin` → 200：9 个候选、gate 为对象、xu 因 `friend` 被排除且 `score=null/in_plan=false`；`plan.items` 前缀顺序 == 公开 `/api/recommendations` 的 5 个候选；`in_plan` 与 plan 集合一致；响应含 `"score"`
+7. lin `GET /api/admin/lab/conversation/c_lin_zhou` → 200：`stored` 含 `a7/l7/order_key/presence/opacity/computed_for_date`；`dynamics.card` 存在；`features` ≥ 1；`messages` ≥ 1 且带 `eligible`；`window.end == 逻辑日 - 1`
+8. lin `POST /api/admin/lab/extract {c_lin_zhou, day=T-1}` → 200：eligible=true、provider=local、message_count ≥ 1、raw/validation 为对象且 `validation.ok=true`、`persisted=false`
+9. lin `POST /api/admin/lab/extract {c_lin_lu, day=T-1}` → 200：eligible=false、`conversation_not_effective`、raw=null、message_count=0、`persisted=false`
+
+（其余 12 项为 v1.0 原有检查，未改动，全部 PASS。）
+
+## 11.4 Lab E2E 覆盖与证据（`test_lab_e2e`，9 tests）
+
+| 验收点（LAB §） | 结果与独立证据 |
+| --- | --- |
+| **权限与不泄露**（§0/§5）：7 个端点（6 GET + POST extract） | ✅ 未登录全部 401 `unauthenticated`、注册非管理员全部 403 `admin_required`；错误信封顶层只有 `error`，响应文本不含 `entries/candidates/stored/observations/"score"/profile_confidence/"answers"/lin@/@demo/"a7"/"l7"`；**角色检查先于 body 校验**（空 body 仍 401/403，非 422）；admin 未知 lab 路由 404；`/lab.html` 可公开取静态（200）但数据 API 仍 admin-only |
+| **meta**（§1.1） | ✅ `logical_date == /api/me.logical_date`；`engine` 非空；`question_count=11`；`outcome_values` == 五值 canonical 顺序；`config` 68 键且含 LAB 全部 24 个必需键（数值型）；`dimensions` **41** 个、key 唯一、含 `{key,label,family,layer,explainable,complement}`、family ∈ `{values,traits,interests,style,state}`、layer ∈ `{long,short}`、key 以 family 开头、含 `values.family/interests.music/style.communication`；`gate_reason_labels` 14 键（含 8 个必需 + 原始码别名） |
+| **users**（§1.2） | ✅ 重置后恰 10 个种子用户；均含 email（含 `@`）、`is_admin/is_seed/onboarding_completed/answered_count/total/profile_entries/profile_coverage/profile_confidence/relationship_expectation/matching_preference`；lin：admin/seed、onboarding 10/11、`profile_entries=26`、coverage=1.0、confidence≈0.781458、display_name 林夏；email 仅 lab：公开 `/api/me` 无 email 键/文本、`/api/demo/users` 无 email/`@`；新注册未答题用户在 lab 出现（第 11 个）：is_admin=false、is_seed=false、completed=false、answered=0、profile 统计 0/null |
+| **profile**（§1.3） | ✅ lin：`user` 字段形状；`onboarding == {completed:true,answered_count:10,total:11}`；`answers` **10** 条、按 `question_id` 升序、恰为 Q01..Q10（Q11 跳过）、原始值按题型类型校验（likert/slider/multi/open）；`profile.entries` **26** 条、key 唯一且都在 41 维注册表、字段 `{key,label,family,layer,explainable,complement,value,confidence,n_obs,updated_day,days}`、观测条目 value/confidence 数值、days/updated_day 日期格式；coverage / mean_confidence / profile_confidence 均 ∈[0,1]；`public_summary`、`relationship_expectation`、`matching_preference` 与 `/api/me` 完全一致；`settled_days` 含逻辑日；无画像新用户为 200 零结构（entries=[]、coverage/mean/profile_confidence=0、answers=[]、public_summary 为空、settled_days=[]）；不存在用户 404 `user_not_found` |
+| **recommendations**（§2.1） | ✅ 响应键 `viewer/date/stated_similarity/stated_preference/plan/candidates`；viewer={id:lin, display_name:林夏}；date==T；stated_similarity=0.5、stated_preference=0.0；**候选 9 个 = 全部有画像用户（除 lin）**：`{zhou,su,lu,xu,gu,bai,wen,jiang,chen}`，均 `has_profile=true`；gate 失败：xu `passed=false` 且 reasons 对象 codes 含 `friend`+`existing_chat`，zhou/su/lu 含 `existing_chat`，对象 `{code,label}` 且 label 与 `meta.gate_reason_labels[code]` 一致；失败候选 `score=null, in_plan=false, mode=null, reasons=[], excluded_reason = 首条 code`（xu=friend）；通过候选 gu/bai/wen/jiang/chen：`score` 10 键齐全（c/k/s/pi/c_raw/c_values/c_traits/k_raw/complement_terms/gate_reasons），c/k/s/pi/c_raw/c_values/c_traits/k_raw ∈[0,1]，`in_plan=true`，mode ∈ exploit/explore，`excluded_reason=null`，`reasons` 项严格 `{type,label,text}` 且 label 由 type 决定；**plan**：requested_n=9、user_confidence=0.468875、explore_ratio=0.31245、exploit_slots=3、explore_slots=2（slots ≤ requested_n、items ≤ slots、exploit/explore 项数 ≤ 对应槽位）；items 5 个 `[bai, chen, jiang, wen, gu]`；`in_plan` 集合 == plan ids；plan 项 c/k/s/pi == 该候选 score 对应值；plan/score 的 `gate_reasons` 为 code 字符串数组且 == gate codes；**公开顺序一致**：public ids 恰 `[bai, chen, jiang, wen, gu]`，`plan_ids[:len(public_ids)] == public_ids`（本次完全相等，已记录 `[OBS]`）；`stated_similarity` 改 0.8 → lab `stated_similarity=0.8`、`stated_preference≈-0.6`（1−2×0.8），恢复 0.5；未知 viewer 404 `user_not_found`；无画像 viewer 409 `profile_required`；响应确实含 `"score"`（仅 lab） |
+| **conversations 总览**（§3.1） | ✅ 4 个种子会话全列出；字段含 `{id,users,is_friend,friend_state,consent_effective,states,has_dynamics,presence,opacity,dynamics_state,computed_for_date}`；zhou：active/consent=true/has_dynamics=true/presence=0.954120983622811/opacity=0.9632967868982487/computed_for_date=T；lu：consent=false/has_dynamics=false/default（presence 0.5/opacity 1.0）；xu：is_friend=true/friend_state=friends/consent=true/has_dynamics=true（card friend 1.0/1.0） |
+| **会话详情**（§3.2）`c_lin_zhou` | ✅ 顶层含 conversation/consent/dynamics/window/features/messages（另有 `message_total`/`messages_truncated` 额外字段）；consent：effective=true、effective_since=2026-12-18T10:00:00、frozen=false、双方 status=granted/granted_at/revoked_at=null；dynamics：`stored` 含 14 个要求键 + 额外字段，a7=0.514325…、l7=0.720235…、mutual_score=0.857142…、order_key=presence=0.954120…、is_frozen=false、frozen_at=null、silent_days=1、recency_score=0.716531…、grace_active=false、created_day=2026-12-18；**stored presence/opacity == card**（无新消息，无 live recency 抬升）；**card == 公开 `/api/conversations/c_lin_zhou` 的 dynamics**；effective_since == 公开卡片 consent.effective_since；window={day:T,start:T-7,end:T-1}；features **6** 条（2026-12-20..25）升序、字段齐全、feature_date ∈ 窗口、`consent_epoch_started_at == effective_since`；messages **21** 条 seq 升序、`day == created_at[:10]`、`eligible == (effective && day∈窗口 && created_at >= effective_since)` 逐条重算一致（全 true）、sender/body 形状正确 |
+| **会话详情** `c_lin_lu`（未生效） | ✅ effective=false、effective_since=null、lin granted / lu none；**stored=null**；card == `{presence:0.5, opacity:1.0, state:"default", computed_for_date:null}` == 公开卡片；features=[]；messages 2 条全部 `eligible=false`；window 同上；未知/非法会话 404 `conversation_not_found` |
+| **eligible 矩阵**（新会话 lin↔gu，TT T+1） | ✅ 同意前消息（day T，created_at < effective_since）→ `eligible=false`；同意后窗口内消息（day T，≥ effective_since）→ `true`；当天消息（day T+1，窗口 T-6..T 之外）→ `false`；此时 stored=null、card default；`POST extract {day:T}` 仅计入同意后 1 条：eligible=true、`message_count=1`、`message_ids=[post.id]`、persisted=false；`extract {day:T+1}` → `day_outside_window` |
+| **extract 预览**（§4.1） | ✅ 有效日（zhou 的 T-1，4 条 eligible）：200、`eligible=true, reason=null, provider="local", message_count=4, message_ids=[m_c_lin_zhou_18..21], persisted=false`，note 含「不写库/预览」；`raw` 为 `{schema_version, observations, conversation_state, topics}` 且类型正确；`validation == {ok:true, errors:[]}`；重复调用响应完全一致；未生效 lu → `conversation_not_effective`、raw=null、count=0、persisted=false；窗口外 T 与 T-8 → `day_outside_window`；生效但窗口内无消息日（新 lin-bai 会话）→ `no_eligible_messages`；`day` 省略或 `null` → 默认 logical_date 且 `day_outside_window`（200）；`day` 为 `2026-13-40` / `not-a-date` / `""` / `20261226` → 422 `validation_error`；`conversation_id` 缺失/`""`/`123`/`null` → 422；未知会话 → 404 `conversation_not_found`；**不落库**：全部 extract 调用前后 `/api/admin/export`（除 exported_at）逐表完全一致，`features`、`messages`、卡片 dynamics 也不变 |
+| **公开红线回归 + 无副作用** | ✅ 在 13 个公开端点 + `/api/demo/users` 上，lab 调用前后均零：base 禁出键（score/confidence/order_key/rank_key/likert_value/dimension_key/dimension_label/answers/answer）、**lab 内部键**（c/k/s/pi/c_raw/c_values/c_traits/a7/l7/stored/card/features/candidates/in_plan/gate_reasons/excluded_reason/eligible/persisted/raw/validation/observations/behavior/...）、raw token；`/api/me`、`/api/recommendations(+gu)` 文本无 `"Q01"`..`"Q11"`；公开响应无 `"entries"`/`"observations"`/`"a7"`/`"l7"`/`"mutual_score"`/`"stored"` 标记；lab 读取前后公开 JSON 逐路径完全相等、export 逐表完全相等；lab 响应本身确含 `"score"`（recs）与 `"a7"`（conversation detail） |
+| **`/lab.html` 服务与静态**（真实 TestClient） | ✅ 未登录 `GET /lab.html` → 200 text/html、非 SPA index 回退；引用 `/css/lab.css`、`/js/lab.js` 且二者 200；HTML 不嵌入演示数据（无 `@demo`、`profile_confidence`、`Q01`） |
+
+## 11.5 前端静态 / 布局（`test_lab_static`，4 tests + `test_frontend_static` 回归）
+
+| 验收点 | 结果与证据 |
+| --- | --- |
+| Lab 资源/文案/入口 | ✅ `lab.html`、`css/lab.css`、`js/lab.js` 存在；lab.html 引 `/css/lab.css`、`/js/lab.js`；三件套无外网 URL（仅允许 `www.w3.org` 命名空间；实测无）、无远程 `@import`、无协议相对 `url()`；顶部文案含「内部调试数据 · 仅管理员可见 · 不用于用户展示」；导航五区：画像/匹配/会话/抽取/参数与维度；未登录/非管理员提示「请使用演示管理员账号登录」「以林夏演示登录」、`/api/auth/demo`、返回主应用（`/#/login`）/返回用户端（`/`）；**boot 门控**：`async function boot()` 先 `await api.me()`，判定 `u.is_admin !== true` → `forbidden` + `clearLabData()` + return，然后才 `api.labMeta()/api.labUsers()`；各分区 loader 有 `if (state.auth !== 'ok') return;` 守卫；401→login、403→forbidden |
+| Lab 无 inline / 注入防护 | ✅ lab.html 零 `on*=` 内联事件属性；lab.js 零内联 handler 字符串、零 `setAttribute('on...')`、零 `document.write/insertAdjacentHTML/eval/new Function/outerHTML`；`addEventListener` 4 处；`innerHTML` 仅 2 处且 RHS 仅为 `renderContent(state)` / `renderHeader(state)`；`esc()` 正确转义 `& < > " '` 五字符；`esc(` 182 处；`pretty()` 仅出现在 `esc(…)`、`chip(…)`（chip 内部 esc）、esc 辅助或非 HTML 文本变量中；raw JSON `<pre>` 用 `esc(rawText)`；`chip()` 内部 `esc(text)` |
+| Lab 固定视口 + 内部滚动 CSS | ✅ `html, body` height 100% + overflow hidden；`.lab-root` `height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; min-height:0`；`.lab-header` `flex:0 0 auto`（不随内容滚动）；`.lab-workspace` `flex:1 1 auto; min-height:0; overflow:hidden; display:flex`；`.lab-nav` `flex:0 0 198px; min-height:0; overflow-y:auto`；`.lab-content` `flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden`；html/body 仅 overflow hidden（无 body 滚动） |
+| 主应用固定面板 CSS（回归） | ✅ `--max-w: 430px`；`body` `height:100vh/100dvh; overflow:hidden`；`.app` `display:flex; flex-direction:column; height:100vh/100dvh; min-height:0; overflow:hidden`；桌面媒体查询 `.app`：`width/max-width: var(--max-w)`、`height:min(880px, calc(100dvh - 48px))`、`min-height:0`、`max-height:calc(100dvh - 48px)`、`border-radius:30px; overflow:hidden`；`.app-frame` `display:flex; flex-direction:column; overflow:hidden; min-height:0`；`.topbar`/`.tabbar` `flex:0 0 auto`；`.page` `flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden`；`.chat-page .chat-composer` `position:relative; bottom:auto; flex:0 0 auto`（固定在面板底部，不随消息滚动）；`.msg__bubble, .bubble` `opacity:1 !important`；登录/问卷内滚修复：`.login-wrap`/`.onb-wrap` `flex:1 1 auto; min-height:0; overflow-y:auto`；登录页 `<main class="login-wrap" id="main">`；`views.js` 有 `id="main"`、`app.js` 用 `getElementById('main')` 作为唯一滚动容器 |
+| 主应用 admin 页 `/lab.html` 链接 | ✅ `views.js` 中 `/lab.html` 出现**恰 1 次**，位于 `function admin(state)` 顶部、`admin-stats`/`admin-settle` 之前：`<a ... href="/lab.html" target="_blank" rel="noopener">打开算法调试台（宽屏）</a>`（附「独立桌面 · 仅管理员 · 内部调试数据」提示）；`index.html` 与普通用户 `tabbar` 不含该链接 |
+| JS 语法 / 外部请求 / 气泡 | ✅ `test_frontend_static.test_js_syntax_node_check` 覆盖 `v1/web` 下全部 **6** 个 JS（api/router/views/app/lab/qa-selftest）`node --check` 通过；`test_no_external_network_references` 覆盖全部运行时文件（含 lab 三件套）通过；`test_opacity_scope...`（含 lab 文件）通过；`test_no_scores...` 在排除 Lab 三件套后对主应用用户端零命中 |
+
+## 11.6 缺陷与 QA 侧修正
+
+### 11.6.1 v1.1 缺陷关闭表
+
+| # | 级别 | 缺陷 | 发现/通知 | 修复 | 独立复测 |
+| --- | --- | --- | --- | --- | --- |
+| L1 | **提示**（已关闭） | `POST /api/admin/lab/extract`：显式 `day: ""`（及非字符串日期如 `20261226`）被当作「未提供」→ 默认 logical_date 返回 **200**（`day_outside_window`），而非 422 `validation_error`；与 `day` 可省略/非法 422 的契约语义不一致（仅 admin 端点，未泄露/未落库） | 我的 `test_lab_e2e` 断言发现（`day:""`→期望 422）；api-architect 全量运行时报出并修复 | 后端 `v1/backend/app.py`：仅 `day` 缺失/`null` 才默认 logical_date；显式 `""`/非字符串/非法日期 → 422；`conversation_id` 缺失/`""`/非字符串/`null` → 422；角色检查先于 body 校验；`test_lab.py` 固化 | 我的 `test_lab_extract_...` 增加 `day:""`/`20261226`/`"not-a-date"`/`"2026-13-40"` 与 `conversation_id: ""/123/null/缺失` 422、`day` 省略/`null` → 200 默认日、空 body 仍 401/403 等断言，全部通过；全量 39 tests + 21 live 通过。**关闭** |
+
+无阻断/重要缺陷；未发现 lab 数据泄露、extract 落库、gate/plan 与公开不一致、布局滚动相关产品缺陷。
+
+### 11.6.2 非缺陷（QA 测试期望修正 / 契约更新对齐）
+
+| # | 现象 | 结论与处理 |
+| --- | --- | --- |
+| Q1 | 首轮 `test_lab_static` 报 `esc() helper should escape replace(/"/g, '&quot;')` | **QA 测试 bug**：Python 字符串多写反斜杠（`r"replace(/\"/g..."`）；`lab.js` 的 esc 实际正确转义五字符。已修测试；未要求 UX 改代码 |
+| Q2 | 首轮 `test_lab_static` 报 `.app min-height: 560px` | **测试期望陈旧**：Lead/UX 小视口修复已把桌面 `.app` 改为 `min-height:0; max-height:calc(100dvh - 48px)`（并给 `.login-wrap/.onb-wrap` 内滚、登录页 `#main`）。已把断言对齐为 `max-height: calc(100dvh - 48px)` + 面板 min-height 0，并新增 login/onb 内滚 + 登录 `#main` 断言；未要求恢复 560px |
+| Q3 | `gate.reasons` 形状 | 按 Lead 更新后的 LAB.md 编写：`gate.reasons` 为 `[{code,label}]`（label 与 `meta.gate_reason_labels` 一致）；`excluded_reason` 为 code 字符串；`plan.items[].gate_reasons` / `score.gate_reasons` 为 code 字符串数组。测试对对象/字符串均容忍并逐项校验 code/label |
+| Q4 | `plan.requested_n=9` 而 `exploit_slots+explore_slots=5`、items=5 | 非缺陷：`requested_n` 为候选数（9），槽位仅分配给通过 gate 的 5 个可规划候选；LAB 示例为示意。断言改为：slots ≤ requested_n、items ≤ slots、exploit/explore 项数 ≤ 对应槽位、`in_plan` 集合 == plan ids、plan 顺序 == 公开顺序、plan 与候选 score 字段逐一相等 |
+| Q5 | `frontend_static` 曾因 lab.js/lab.html 含 `confidence/score/order_key/原始答案` 失败 | 设计如此：LAB.md 要求这些内部值只在管理员 Lab 展示。已将该文件中的**用户端文案扫描**限定为主应用（排除 lab 三件套），同时保留：所有运行时文件无外网、全部 JS `node --check`、气泡/卡片 opacity；公开 API 响应禁出扫描（base 禁出键 + lab 内部键 + raw token）在 `test_lab_e2e` 中完整保留并通过 |
+| Q6 | `/api/admin/lab/users` 的 `profile_entries`/`coverage`/`confidence` 与 LAB 初始示例数字不同 | Lead 已把 LAB 示例更新为 lin 实际值（entries 26 / coverage 1.0 / confidence ≈0.781）；QA 不硬编码这些数值，只校验类型/范围/结构一致性 |
+| Q7 | `day` 省略/`null` → 200 且 `day_outside_window`；`extract` 对 ineligible 返回 200（不是 4xx） | LAB.md §4.1 契约如此（预览响应体给出 eligible/reason）；测试按此断言；与公开 DTO 无关（admin-only） |
+
+## 11.7 红线与 v1.0 回归
+
+- **公共红线**：v1.1 不变——分数/置信度/原始答案/a7/l7/内部字段只出现在 admin-only `/api/admin/lab/*`（及既有 admin-only `/api/admin/export`）；公开 `/api/me`、`/api/recommendations*`、`/api/conversations*`、`/api/contacts`、`/api/me/*`、`/api/demo/users` 在 lab 调用前后均零禁出键/零 raw token/零 lab 内部键（§11.4）。
+- **v1.0 回归**：26 个 v1.0 测试仍全部通过（仅 `test_frontend_static` 对 Lab 三件套做范围排除，其余断言未改）；原 12 项 live checks 仍全部 PASS；v1.0 缺陷 #1/#2/#3 保持关闭；v1.0 已知限制仍适用（无真实浏览器、真实 LLM、`failed` outcome、并发、PostgreSQL/Docker、`/api/admin/export` 含原始数据等，见 §7）。
+- **owner 自测**：engine 56 tests OK（含 debug 新测）、backend 33 tests OK（25 旧 + 8 lab）、web selftest 403 passed / 0 failed（252 旧 + 主应用固定面板/Lab 新组）；均 PASS，仅作信息性证据。
+
+## 11.8 未验证项与限制（v1.1，均不阻断）
+
+1. **真实浏览器目视未独立执行**（沙箱仍无法启动浏览器/headless）：Lab 宽屏实际渲染、五区交互（画像下拉/匹配展开/gate 中文标签/会话曲线/抽取复制/参数筛选）、表格内部滚动与吸顶、`/lab.html` 未登录/非管理员提示页的真实渲染、主应用 1440×900 固定面板（430×880）与 390px 布局、滚动惯性/触屏、聊天 composer 吸底、长登录/问卷内滚，均只由 **owner Node selftest（403）** + **我的静态 CSS/JS 断言** + **真实 HTTP/API 断言**覆盖，未做浏览器截图/点击。→ **建议 Lead 人工走查**：① 1440×900 打开 `/#/admin` 顶部点「打开算法调试台（宽屏）」新标签 `/lab.html`，以林夏登录逐点五区；② 主应用页面不滚动、仅 `#main` 内滚、聊天输入框固定；③ 390px 宽主应用；④ 未登录/普通用户打开 `/lab.html` 确认无调试数据。
+2. **Lab 抽取的真实 LLM 路径未跑**：测试清除 `PI_LOVE_LLM_*`，`provider` 仅验证 `local`；真实 provider 的 raw/validation/失败降级（`provider="llm"`、抽取失败）未验证；LAB §4.2 的 LLM 行为由 owner 单测/设计覆盖。
+3. **extract 的 LLM 调用副作用未被直接观测**：ineligible 三类断言了 `raw=null`、`message_count=0`、`persisted=false` 且不落库，但「未调用 LLM」只能由本地 provider 路径与代码/契约保证，无法在无 mock 的真实进程里直接计数外部调用。
+4. **浏览器内的管理员门控未执行**：boot 先 `/api/me` 再判 `is_admin` 的门控由静态断言（顺序/守卫/清理）+ API 401/403 + owner selftest 覆盖，未在真实浏览器中以普通用户会话打开 `/lab.html` 目视确认「不渲染数据」。
+5. **并发/多客户端**：未对 Lab 读取与其他写请求并发压测；Lab 被判为纯读（export 快照前后一致已验）但非并发隔离验证。
+6. **`/api/admin/lab/users` 含全部用户 email、`/api/admin/export` 含原始答案**：均 admin-only（未登录 401、非 admin 403 已多次验证）；生产需移除/最小化（沿用 v1.0 披露）。
+7. **v1.1 文件未提交**：所有实现与 QA 变更在工作树中（Lead 统一 commit/push）；`docs/v1/LAB.md` 已由 Lead 落盘；`verification-report.md` 尚未追加 v1.1（由 Lead 决定）。
+
+## 11.9 复现
+
+```powershell
+# 仓库根 pi-love/
+python scripts/verify_v1.py --json .tmp/v1.1-qa-summary.json
+# 期望：GATE: unittest=PASS (39 tests, failures=0, errors=0, skipped=0) | startup=PASS (21/21)
+#       V1 QA RESULT: PASS ; exit 0
+
+# 单独运行 v1.1 Lab 测试
+python -m unittest v1.tests.test_lab_e2e -v      # 9 tests
+python -m unittest v1.tests.test_lab_static -v   # 4 tests
+# 真实启动
+python v1/run.py   # http://127.0.0.1:8000/lab.html（lin 演示登录）
+```
+
+- 本次最终门禁：**2026-12-26 15:11:35 → 15:12:56**；`Ran 39 tests in 22.4s`；`21/21 live checks`；`V1 QA RESULT: PASS`；exit 0。
+- 日志/摘要：`.tmp/verify_v1_v11_run3.txt`、`.tmp/v1.1-qa-summary.json`、`.tmp/verify-v1-unittest-*.log`、`.tmp/verify-v1-owner-*.log`（gitignored，可删）。
+- 环境：Python 3.12.10；Node v24.19.0；Starlette 1.10.0；httpx 0.28.1；uvicorn 0.54.0；无 psql/Docker/浏览器。
+
+## 11.10 v1.1 验收结论
+
+- **最终判定：通过（Lab 算法调试台 + 固定面板 · 独立验收）**；v1.0 结论（通过）继续有效。
+- **门禁**：`V1 QA RESULT: PASS` — **39/39 独立测试 + 21/21 真实启动 live checks**；owner 自测 engine 56 / backend 33 / web 403 均 PASS（信息性）。
+- **缺陷**：v1.1 提示级 L1 已修复并独立复测关闭；无未关闭阻断/重要/提示；2 条静态失败为 QA 测试期望问题（已修正，非产品缺陷）。
+- **红线**：公开 DTO/UI 禁出在 lab 前后均保持零泄露；内部数值仅 `/api/admin/lab/*`（admin-only）与既有 `/api/admin/export`。
+- **交接**：请 Lead 在 `docs/v1/verification-report.md` 追加 v1.1 状态（39 tests / 21 live / L1 关闭 / owner 自测 56·33·403 / 人工浏览器走查与限制），并统一 commit/push；task-17 完成。
+
+— redline-reviewer（独立 QA），2026-12-26（v1.1 追加）

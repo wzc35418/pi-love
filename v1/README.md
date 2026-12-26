@@ -1,6 +1,6 @@
 # pi-love v1 · 本地可验收版
 
-> 从静态原型推进到"真的能跑"的第一版：登录、问卷、推荐、私聊、按对话同意/撤回、每日结算（时间旅行）、会话卡片淡化、好友、隐藏/结束/恢复、屏蔽/举报、管理员日志。
+> 从静态原型推进到"真的能跑"的第一版：登录、问卷、推荐、私聊、按对话同意/撤回、每日结算（时间旅行）、会话卡片淡化、好友、隐藏/结束/恢复、屏蔽/举报、管理员日志；v1.1 新增**固定尺寸面板 + 内部滚动**与**算法调试台 `/lab.html`**。
 > 后端 **Starlette + SQLite**，前端 **纯静态 SPA**（无构建、无外网）；不要求 pip install / Docker / PostgreSQL / 真实 LLM 密钥。
 
 ## 一键启动
@@ -26,6 +26,8 @@ python v1/run.py
 - 首次启动会自动创建 10 个演示账号、会话历史，并跑一次初始结算（让聊天列表立即出现动态差异）。
 - 重置演示数据：登录任一演示账号 → 管理页 →「重置演示数据」（或 `POST /api/admin/reset`）；会重建 DB 并回登录页。
 - 默认演示账号密码（用于普通登录表单）：`pilove-demo-2026`；登录页也可一键以演示账号登录。
+- **固定面板**：桌面主应用是 430px × `min(880px, 视口−48px)` 的固定面板，header / 底部导航 / 聊天输入固定，只有内容区滚动；移动端为全屏面板同样内滚。页面不再整体滚动。
+- **算法调试台**：管理员在主应用「管理」页顶部点「打开算法调试台（宽屏）」，或直接打开 `http://127.0.0.1:8000/lab.html`。调试台只对管理员显示数据，包含：画像（原始答案/维度 value+confidence）、匹配门控/打分 C/K/S/π/plan、会话 consent/dynamics 存储 vs 卡片/A7L7/日特征/消息 eligible、抽取只读预览（不落库）、参数与 41 维注册表。契约见 [`docs/v1/LAB.md`](../docs/v1/LAB.md)。
 
 ## 明天验收：5 分钟主路径
 
@@ -55,7 +57,8 @@ python v1/run.py
 | `#/contacts` | 好友/通讯录 |
 | `#/history` | 隐藏/结束历史与恢复 |
 | `#/me` | 只读画像摘要、关系预期、亲近/互补倾向、已屏蔽列表、退出 |
-| `#/admin` | 管理员：逻辑日期、会话状态、结算、时间旅行、重置、jobs 日志 |
+| `#/admin` | 管理员：逻辑日期、会话状态、结算、时间旅行、重置、jobs 日志；顶部有「打开算法调试台（宽屏）」入口 |
+| `/lab.html` | 管理员独立桌面控制台：画像 / 匹配 / 会话 / 抽取 / 参数与维度（`docs/v1/LAB.md`；内部数值仅管理员可见） |
 
 ## 目录
 
@@ -65,7 +68,8 @@ v1/
   backend/             Starlette app、SQLite、auth、API、seed、静态托管
   engine/              算法桥（封装 prototype/algo_ref）：画像/推荐/结算/抽取/话题
   web/                 纯静态 SPA（index.html + app.js + styles.css + qa/selftest.js）
-  tests/               独立端到端 API 验收（QA）
+                       + 管理员调试台（lab.html + css/lab.css + js/lab.js）
+  tests/               独立端到端 API + Lab + 前端静态验收（QA）
   data/                本地 SQLite（运行时生成，已 gitignore）
 ```
 
@@ -85,7 +89,7 @@ python -m unittest discover -s v1/engine/tests -t .
 python -m unittest discover -s v1/backend/tests -t .
 ```
 
-最终结果见 [`docs/v1/verification-report.md`](../docs/v1/verification-report.md)；独立 QA 报告见 [`docs/v1/QA-REPORT.md`](../docs/v1/QA-REPORT.md)；接口契约见 [`docs/v1/CONTRACT.md`](../docs/v1/CONTRACT.md)。
+最终结果见 [`docs/v1/verification-report.md`](../docs/v1/verification-report.md)（v1.1 追加见 §8）；独立 QA 报告见 [`docs/v1/QA-REPORT.md`](../docs/v1/QA-REPORT.md)（§11 为 Lab + 固定面板）；接口契约见 [`docs/v1/CONTRACT.md`](../docs/v1/CONTRACT.md)；Lab 契约见 [`docs/v1/LAB.md`](../docs/v1/LAB.md)。v1.1 门禁：**39 tests + 21/21 live checks PASS**；真实浏览器截图在 [`docs/v1/screenshots/`](../docs/v1/screenshots/)。
 
 ## v1 与生产目标的已知偏差（诚实说明）
 
@@ -98,5 +102,6 @@ python -m unittest discover -s v1/backend/tests -t .
 
 ## 自测与限制
 
-- 当前环境没有浏览器自动化（Edge headless 在沙箱内被拒绝）与 PostgreSQL/Docker；v1 由 **API 端到端测试 + Node 前端自测 + 启动 smoke** 验收，真实 390px 浏览器交互请按上面主路径人工过一遍。
-- 任何异常请先看终端输出与 `GET /api/admin/state` / jobs；删掉 `v1/data/v1.sqlite3` 或管理页重置可恢复初始 seed。
+- 当前环境无 PostgreSQL/Docker；v1 由 **独立 QA 的 API 端到端 + Lab 权限/只读测试（39 tests）+ Node 前端自测（403）+ 真实启动 smoke（21 live checks）** 验收。
+- Lead 已在本机用 **Edge headless + puppeteer-core** 实测主应用固定面板、聊天输入固定、390×844 移动端、Lab 五区与抽取预览，截图归档在 `docs/v1/screenshots/`（`docs/v1/verification-report.md` §8.3）。**人工触屏/滚动惯性与视觉偏好仍需你在本机过一遍**；真实的 `PI_LOVE_LLM_*` provider、`failed` outcome 与并发仍未验证（见最终报告 §8.5）。
+- 任何异常请先看终端输出与 `GET /api/admin/state` / jobs；删掉 `v1/data/v1.sqlite3` 或管理页重置可恢复初始 seed（会清空当前本地演示数据，包含你已创建的会话；请先确认）。

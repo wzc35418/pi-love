@@ -6,6 +6,8 @@
 - 依据：`docs/v1/CONTRACT.md`（v1 冻结契约）、`docs/v1/QA-REPORT.md`（独立 QA）、`v1/README.md`（验收路径）
 - 一句话结论：**通过（v1 本地验收）——明天可以直接启动验收。**
 
+> **v1.1 追加（2026-12-26 下午：固定面板 + 算法调试台）：见 §8。** v1.1 门禁为 **39 tests + 21/21 live checks**；Lead 已用**真实 Edge headless + puppeteer-core** 补做浏览器实测并保存截图（`docs/v1/screenshots/`）。§1–§7 为 v1.0 历史记录（26 tests / 12 live / 浏览器未验证），保留原样。
+
 ---
 
 ## 1. 最终结论
@@ -133,7 +135,7 @@ python v1/run.py
 | 本报告 | `docs/v1/verification-report.md` |
 | 历史原型（保留） | `prototype/`、`docs/prototype/` |
 
-> 所有 v1 工作均在本地工作区完成，**未 git commit**。`v1/data/`、`.tmp/` 为 gitignored 运行产物。
+> v1.0 已作为 commit `74e2783` 提交并推送到 `origin/master`；v1.1 收尾提交见 `git log`。`v1/data/`、`.tmp/` 为 gitignored 运行产物。
 
 ---
 
@@ -147,3 +149,112 @@ python v1/run.py
 ---
 
 **最终判定：通过（v1 本地验收版）。** 一键启动：`python v1/run.py` → `http://127.0.0.1:8000/` → 林夏一键登录。
+
+---
+
+# 8. v1.1 追加：固定面板 + 算法调试台（2026-12-26 下午）
+
+> 用户反馈：① 主应用面板要固定尺寸、内容在面板内滚动；② 需要一个后台来调试算法；并继续自动化、修 bug、完善应用、上传 git。
+> 基线 v1.0 已提交/推送为 **`74e2783`**；v1.1 的契约见 `docs/v1/LAB.md`，独立 QA 见 `docs/v1/QA-REPORT.md` §11。
+
+## 8.1 结论
+
+**通过（v1.1 独立验收 + Lead 真实浏览器走查）**：固定面板/内滚动与管理员算法调试台均落地；无未关闭阻断/重要/提示缺陷；公共红线在 Lab 前后保持零泄露。v1.1 新增功能只走 `/api/admin/lab/*`（admin-only）与 `/lab.html`（静态页面本身无数据，需管理员会话）；用户端保持原样。
+
+| 验收层 | v1.1 结果 |
+| --- | --- |
+| `python scripts/verify_v1.py` | **PASS（exit 0）** |
+| 独立 unittest（`v1/tests`） | **39 tests PASS**（v1.0 26 回归 + Lab E2E 9 + Lab 静态 4） |
+| 真实 `python v1/run.py` smoke | **21/21 live checks PASS**（v1.0 12 + Lab 9） |
+| Owner 自测（信息性） | engine **56** tests OK（+debug 24）/ backend **33** tests OK（+lab 8）/ web selftest **403 passed, 0 failed** |
+| 缺陷 | L1 提示级（Lab extract `day` 输入校验）已修复关闭；另有 2 个固定面板相关真 bug（登录/问卷不可滚、小视口 min-height）已修；无未关闭阻断/重要 |
+| 浏览器实测（Lead） | 真实 Edge headless + puppeteer-core：登录/推荐/管理/聊天/移动端/Lab 五区/抽取预览均通过，截图 7 张（`docs/v1/screenshots/`） |
+
+## 8.2 用户反馈的修复
+
+### 8.2.1 固定尺寸面板 + 内容内滚动（主应用）
+
+- 桌面：`.app` = **430px 宽 × `min(880px, 100dvh − 48px)` 高**，居中；`html, body { overflow:hidden; height:100% }`，只有 `#main` 内部滚动。
+- 移动（<560px）：`.app` 为全屏 `390×844`（实际视口大小），仍只有 `#main` 内滚。
+- 固定区：`.topbar`、`.tabbar`、聊天 `.chat-composer`；页面切换回到顶部、同页重渲染保留 `#main` 滚动位置、聊天新消息按「是否接近底部」自动滚底。
+- UX 复核又修了 2 个真 bug：登录/问卷页容器（`.login-wrap`/`.onb-wrap`）补 `flex + min-height:0 + overflow-y:auto`，长内容不再被裁掉；小视口取消 `min-height:560px`，改为 `min-height:0; max-height:calc(100dvh − 48px)`。
+
+### 8.2.2 算法调试台（后台）
+
+入口：主应用「管理」页顶部 **打开算法调试台（宽屏）**（新标签 `/lab.html`，仅管理员）；或直接打开 `/lab.html`，用演示管理员账号登录（登录提示里有「以林夏演示登录」）。顶部始终显示「内部调试数据 · 仅管理员可见 · 不用于用户展示」。
+
+Lab 五区（`/lab.html#profile|#match|#conversations|#extract|#params`）：
+
+1. **画像**：用户下拉；原始答案、26 个画像条目的 value/confidence/n_obs/updated_day/days；public_summary；关系预期/倾向；coverage/mean_confidence/profile_confidence；family 过滤。
+2. **匹配**：viewer 下拉；plan 参数（requested_n/slots/explore_ratio/user_confidence）与顺序；全部候选（9 个）的 gate 通过/失败原因（如 `friend`/`existing_chat`）、in_plan/mode、C/K/S/π、reason 数；点开行看 c_raw/c_values/c_traits/k_raw/complement_terms、gate reasons（中文 label）与 reasons；excluded/not_in_plan 直接可见；纯读不写曝光。
+3. **会话**：会话下拉；consent/effective_since/好友/可见性；`dynamics.stored` 与 `card` 对照及 A7/L7/mutual/recency/silent/grace；features 表（可展开 observations/behavior/conversation_state）；消息表 `eligible` 标记（同意前/窗口外 false）；未生效会话 stored=null/card=default。
+4. **抽取**：会话 + 日期（默认 T−1）；`POST /api/admin/lab/extract` 只读预览（`persisted:false`）；显示 eligible/reason/provider/message_count/validation 和转义后的 raw JSON；不落库；未生效会话返回 `conversation_not_effective`；无效日期 422。
+5. **参数与维度**：`meta.config` 68 键、41 维度注册表、gate 中文标签（14）、canonical outcome 值。
+
+后端新增（全部 admin-only，未登录 401、非管理员 403 `admin_required`）：
+`GET /api/admin/lab/meta`、`/users`、`/profile/{user_id}`、`/recommendations?viewer=`、`/conversations`、`/conversation/{id}`；`POST /api/admin/lab/extract`。引擎补充 `v1/engine/debug.py`（`lab_meta/profile_debug/debug_recommendations/extract_preview`，纯读、无副作用）。公开推荐/会话/我的等 13 个端点 + `/api/demo/users` 在 Lab 前后零禁出字段（score/confidence/order_key/a7/l7/原始答案）且响应不变。
+
+## 8.3 Lead 真实浏览器验证（补充 QA 的「无浏览器」限制）
+
+本会话后段本机 Edge headless 在 full-access 下可用（此前因沙箱 `mojo` 拒绝访问无法启动）；Lead 用 **puppeteer-core 24.10 + Edge headless** 对临时 DB/端口做了真实浏览器验证（不改用户默认 DB）：
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 桌面 1440×900 主应用 | `body/doc scrollHeight = 900`（无页面滚动）；`.app` = **430×852 @ (505,24)**；推荐页 `#main client=732, scroll=966`；管理页 `#main client=793, scroll=2060` → 只有面板内内容滚动 |
+| 聊天页固定输入 | `#main` client 687/scroll 2446；`scrollTop` 从 1759 改到 0 时 composer 始终 `top=793.5, bottom=876`（贴面板底），无 `.tabbar`；无 JS 错误 |
+| 移动端 390×844 | `.app` = **390×844 @ (0,0)**；`doc/body = 844`；`#main client=724, scroll=1188`（全屏面板、内滚） |
+| Lab 1440×900（截图运行） | `body/doc scrollHeight = 900`；`.lab-content client=841, scroll=1073`；五区（画像/匹配/会话/抽取/参数）加载、切换无 pageerror/console error（另一轮 1600×1000 为 941/2048） |
+| Lab 抽取预览 | `c_lin_zhou` + T−1（浏览器内点击）：eligible=true、provider=local、message_count=4、validation ok、persisted=false；`c_lin_lu` → `conversation_not_effective` 由独立 API E2E 验证 |
+| 主应用入口 | 管理页顶部存在 `/lab.html` 链接；直达 `/lab.html` 带 Cookie 显示「当前账号：林夏（lin）· 管理员」；未登录 401/非管理员 403 与 lab.js 管理员门控由独立 QA E2E/静态验证 |
+
+截图（已入库，供直接查看）：
+
+- [01-main-recommendations.png](<screenshots/01-main-recommendations.png>)：桌面固定面板 + 推荐页
+- [02-admin-with-lab-entry.png](<screenshots/02-admin-with-lab-entry.png>)：管理页顶部 Lab 入口
+- [03-lab-profile.png](<screenshots/03-lab-profile.png>)：Lab 画像调试
+- [04-lab-match.png](<screenshots/04-lab-match.png>)：Lab 匹配调试（C/K/S/π、gate、plan）
+- [05-lab-conversation.png](<screenshots/05-lab-conversation.png>)：Lab 会话/动态/特征/消息
+- [06-lab-extract-preview.png](<screenshots/06-lab-extract-preview.png>)：Lab 抽取预览（不落库）
+- [07-mobile-panel.png](<screenshots/07-mobile-panel.png>)：390×844 移动端固定面板
+
+> 说明：这是**真实浏览器渲染 + 自动交互/度量 + Lead 目视截图**，但不是人工触屏/滚动惯性测试；仍建议用户在本机按 5 分钟路径过一遍，尤其 390px 触屏与视觉偏好。QA 的独立验收方法仍是 API + 静态 + 真实 HTTP 启动；QA-REPORT §11.8 中「浏览器未验证」是 QA 自身范围说明，已由本节的 Lead 补充验证覆盖到「真实渲染/交互/度量」层面。
+
+## 8.4 v1.1 缺陷与关闭
+
+| 级别 | 问题 | 处理 | 状态 |
+| --- | --- | --- | --- |
+| 提示 L1 | `POST /api/admin/lab/extract` 对显式 `day:""`/非字符串日期曾按省略处理（返回默认日） | 仅缺失/null 默认 logical_date；`""`/非字符串/非法日期→422；`conversation_id` 缺失/空/null/非字符串→422；角色校验先于 body | ✅ 独立复测关闭 |
+| 真 bug（固定面板） | UX 复核发现：登录/问卷页不是滚动容器，长内容被 `overflow:hidden` 裁掉 | `.login-wrap/.onb-wrap` 加内滚；登录页改用 `<main id="main">` | ✅ 修复 + selftest/CSS 断言 |
+| 真 bug（固定面板） | `.app min-height:560px` 在高度 <608 的视口会溢出被 body hidden 裁掉 | 改 `min-height:0; max-height:calc(100dvh - 48px)` | ✅ 修复 + QA 断言更新 |
+| 流程 | QA 旧静态断言（esc 字符串写法、旧 min-height）误报 | QA 修正测试；lab.js esc 与 app.css 未回退 | ✅ 非产品缺陷 |
+
+**v1.1 未发现未关闭的阻断/重要缺陷。** 详细独立证据（权限/不泄露、无副作用、eligible 矩阵、公开 DTO 回归）见 `docs/v1/QA-REPORT.md` §11。
+
+## 8.5 仍未验证 / 限制
+
+1. **人工触屏与滚动惯性**：真实 Edge headless 已验证固定面板/内滚/截图；人工手势、移动端软键盘弹起、真实双窗口联调仍需用户本机走查（自动化 API 已覆盖双账号逻辑）。
+2. **真实 LLM 抽取**：Lab 预览默认 local；`PI_LOVE_LLM_*` 的真实 provider 仍未调用（无密钥/无外网验证），`extract_preview.provider` 只有 LLM 成功被采用才是 `llm`。
+3. **`failed` outcome** 仍未在 E2E 触发；**并发/多客户端同时写**未压测；PostgreSQL/Docker 未跑（v1 按设计 SQLite）。
+4. **管理员调试数据的敏感性**：`/api/admin/lab/*` 与 `/api/admin/export` 含原始答案/邮箱/内部数值，均仅管理员（401/403 已验证）；生产必须移除或最小化，并关闭 `/api/auth/demo` 后门与种子账号 admin。
+5. v1 与生产蓝图的偏差不变（Cookie 非 JWT、轮询非 WebSocket、SQLite 非 PostgreSQL、同步结算非调度器、本地抽取默认）。
+
+## 8.6 复现与提交
+
+```powershell
+# 用户端 + Lab（先启动）
+python v1/run.py
+# 主应用：http://127.0.0.1:8000/  → 林夏一键登录
+# 调试台：http://127.0.0.1:8000/lab.html  （管理员；由管理页入口进入）
+
+# 门禁（39 tests + 21 live checks）
+python scripts/verify_v1.py
+
+# 可选：真实浏览器截图/走查（Lead 本次使用；puppeteer-core + Edge headless）
+# 脚本为临时验证脚本，不随仓库发货；截图已归档到 docs/v1/screenshots/
+```
+
+- 基线 `74e2783` 已推送 `origin/master`；v1.1 收尾提交随后推送（见 `git log`）。
+- 默认数据库仍是 `v1/data/v1.sqlite3`（gitignored）；**未重置/覆盖用户当前 DB**，Lead 的浏览器验证使用临时 DB（`.tmp/browser*.sqlite3`）。
+- 契约：`docs/v1/LAB.md`；独立 QA：`docs/v1/QA-REPORT.md` §11；截图：`docs/v1/screenshots/`。
+
+**v1.1 最终判定：通过。** 固定面板已修；`/lab.html` 可直接用于调试画像、匹配/门控/打分、动态/日特征、抽取预览与参数。

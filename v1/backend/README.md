@@ -98,3 +98,42 @@ admin permissions, non-participant 404s and static/API 404 behaviour.
   under `v1/web/` when present else falls back to `index.html`; unknown
   `/api/*` → JSON 404 (`not_found`) without SPA fallback.
 - No production hardening (CSRF/rate limiting/email reset) by design for v1.
+
+## Algorithm debugging console (Lab, v1.1 — `docs/v1/LAB.md`)
+
+Admin-only debug API + static console.  Everything here is **strictly admin-only**
+(no session → `401 unauthenticated`, non-admin → `403 admin_required`, checked
+before body validation) and lives in `lab.py`; public DTO builders and
+`sanitize.py` are untouched.  Internal values (raw answers, dimension
+values/confidence, scores, gate reasons) are only returned by these endpoints.
+
+| endpoint | notes |
+| --- | --- |
+| `GET /api/admin/lab/meta` | `logical_date` (backend) + engine `engine`, `question_count` 11, `outcome_values`, `config` (all LAB §1.1 keys + `default_opacity`), `dimensions` (41 × `{key,label,family,layer,explainable,complement}`), `gate_reason_labels` (short codes + raw aliases) |
+| `GET /api/admin/lab/users` | `{users:[…]}` with email + onboarding + `profile_entries/coverage/confidence` (0 when no profile) + expectation/preference |
+| `GET /api/admin/lab/profile/{user_id}` | raw answers ordered by question id (Q01..; open-text included), full `profile.entries` (all dimensions, sorted by key), coverage/mean_confidence/profile_confidence, public summary, expectation, preference, `settled_days`; missing profile → empty/zero structures; unknown user → 404 `user_not_found` |
+| `GET /api/admin/lab/recommendations?viewer=` | `{viewer,date,stated_similarity,stated_preference,plan,candidates}`. Same `profiles` + `GateContext` + `stated_similarity` + `today` as the public recommendation path; `plan.items` order equals public `/api/recommendations` order (asserted in tests); candidates cover every other user with a profile, sorted by `candidate_id`. Per candidate: `gate:{passed,reasons}` (`reasons` are `[{code,label}]` objects passed through from the engine, per Lead ruling), `score` (full `score_pair` internals) or `null`, `in_plan`, `mode`, public `reasons`, `excluded_reason` (first code string / `not_in_plan` / `no_profile`). `score.gate_reasons` and `plan.items[].gate_reasons` are code-string arrays. Unknown viewer → 404; no profile → 409 `profile_required`; missing viewer → 422 |
+| `GET /api/admin/lab/conversations` | all conversations: users names, `is_friend`, `friend_state` (none/pending/friends), `consent_effective`, `states`, `has_dynamics`, card-view `presence/opacity/dynamics_state/computed_for_date` |
+| `GET /api/admin/lab/conversation/{id}` | merged conversation/consent/dynamics/features/messages; `dynamics.stored` = parsed `data_json` or `null`, `dynamics.card` = card view (friend/default/active/frozen); `features` all persisted rows ascending by `feature_date` (parsed `data_json`); `messages` up to 500 by seq with `sender_name`, `day`, `eligible` (effective && `created_at >= effective_since` && day in `T-7..T-1`), plus `messages_truncated` / `message_total`; `window` = `{day: logical_date, start: T-7, end: T-1}`; unknown → 404 `conversation_not_found`; admin can read any conversation |
+| `POST /api/admin/lab/extract` | body `{conversation_id, day?}`; `day` defaults to `logical_date` (normally outside the `T-7..T-1` window → `day_outside_window`); invalid date/missing id → 422, unknown conversation → 404. Ineligible responses are `200 {eligible:false, reason, provider:null, message_count:0, message_ids:[], raw:null, validation:null, persisted:false, note}` with `reason` in `conversation_not_effective` / `day_outside_window` / `no_eligible_messages` (the engine is **not** called). Eligible: messages of that day from participants with `created_at >= effective_since` → `provider` (`local`/`llm`), `raw` (no top-level `input_message_ids`), `validation:{ok,errors}`, `message_ids`, `message_count`, `persisted:false`. **Never writes to the DB** (tests compare the `/api/admin/export` snapshot before/after) |
+
+Notes:
+- `candidates[].gate.reasons` is passed through from `v1.engine.debug` as
+  `[{code,label}]` objects (Lead ruling); `excluded_reason` is the first code
+  string; `score.gate_reasons` / `plan.items[].gate_reasons` are code-string
+  arrays; `meta.gate_reason_labels` maps codes/raw aliases to Chinese labels.
+- All lab views are pure reads: no impressions/analytics rows, no job rows, no
+  changes to profiles/dynamics/features. The engine side is
+  `v1.engine.lab_meta()` / `profile_debug()` / `debug_recommendations()` /
+  `extract_preview()` (v1/engine/debug.py), called through `engine_bridge` —
+  no algorithm code in the backend.
+- Static: `/lab.html`, `/css/lab.css`, `/js/lab.js` are served from `v1/web/`
+  by the existing static handler; unknown non-`/api` paths still fall back to
+  `index.html`, unknown `/api/*` stays JSON 404.
+
+Lab self-tests live in `v1/backend/tests/test_lab.py` (admin 401/403 on all 7
+endpoints, meta config+41 dimensions, users/profile incl. empty profile,
+recommendations plan↔public↔engine consistency + gate failures + no side
+effects, conversation stored/card/features/eligible, extract raw/validation +
+ineligible reasons + DB snapshot unchanged, static `/lab.html` + public
+cleanliness).

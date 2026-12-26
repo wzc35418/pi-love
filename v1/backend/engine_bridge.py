@@ -31,9 +31,19 @@ CONTRACT_FUNCTIONS = (
     "question_seed",
 )
 
+# Lab-only debug helpers (docs/v1/LAB.md §5).  Admin-only; never used by the
+# public recommendation / settlement paths.
+LAB_FUNCTIONS = (
+    "lab_meta",
+    "profile_debug",
+    "debug_recommendations",
+    "extract_preview",
+)
+
 # Fallback module per function if ``v1.engine`` has not re-exported it yet.
 # (algo-designer's CONTRACT §9 layout: profiles / recommend / settlement /
-# extraction / topics / questions; the package __init__ re-exports the same.)
+# extraction / topics / questions; LAB.md §5 adds debug; the package __init__
+# re-exports the same.)
 _FN_MODULES = {
     "build_and_serialize_profile": "profiles",
     "serialize_profile": "profiles",
@@ -46,6 +56,10 @@ _FN_MODULES = {
     "suggest_topics": "topics",
     "extract_for_day": "extraction",
     "question_seed": "questions",
+    "lab_meta": "debug",
+    "profile_debug": "debug",
+    "debug_recommendations": "debug",
+    "extract_preview": "debug",
 }
 
 
@@ -258,3 +272,47 @@ def suggest_topics(
     if not isinstance(raw, (list, tuple)):
         return []
     return [str(t) for t in raw if str(t).strip()]
+
+
+# ---------------------------------------------------------------------------
+# Lab-only debug helpers (docs/v1/LAB.md §5) — admin endpoints only
+# ---------------------------------------------------------------------------
+
+def lab_meta() -> dict:
+    raw = _fn("lab_meta")()
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def profile_debug(profile_data: Optional[Mapping[str, Any]]) -> dict:
+    raw = _fn("profile_debug")(None if profile_data is None else dict(profile_data))
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def debug_recommendations(
+    viewer_id: str,
+    *,
+    profiles: Mapping[str, dict],
+    gate: Mapping[str, Any],
+    stated_similarity: float,
+    today: date,
+    limit: Optional[int] = None,
+) -> dict:
+    raw = _fn("debug_recommendations")(
+        viewer_id,
+        profiles=profiles,
+        gate=gate,
+        stated_similarity=stated_similarity,
+        today=today,
+        limit=limit,
+    )
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def extract_preview(
+    conversation_id: str,
+    day: date,
+    messages: Sequence[dict],
+    user_ids: Sequence[str],
+) -> dict:
+    raw = _fn("extract_preview")(conversation_id, day, list(messages), list(user_ids))
+    return dict(raw) if isinstance(raw, dict) else {}

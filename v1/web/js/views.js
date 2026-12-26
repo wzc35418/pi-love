@@ -332,7 +332,7 @@
         '<label class="field"><span class="field__label">密码</span><input class="input" name="password" type="password" autocomplete="current-password" placeholder="输入密码" required></label>' +
         '<button type="submit" class="btn btn--primary btn--block"' + (l.busy ? ' disabled' : '') + '>' + (l.busy ? '正在登录…' : '登录') + '</button>' +
         '<p class="form-hint">演示账号可直接用邮箱 + 密码登录，或点击上方账号一键进入。</p></form>';
-    return '<div class="login-wrap"><div class="login-hero">' +
+    return '<main class="login-wrap" id="main"><div class="login-hero">' +
       '<span class="login-hero__mark" aria-hidden="true">♡</span>' +
       '<h1>pi-love</h1><p>慢一点认识，认真一点靠近。</p>' +
       '<div><span class="date-chip">逻辑日期：' + esc(dateText) + '</span></div></div>' +
@@ -341,7 +341,7 @@
       '<button type="button" class="pill-tab' + (!isRegister ? ' is-active' : '') + '" role="tab" aria-selected="' + (!isRegister) + '" data-action="set-login-tab" data-tab="login">邮箱登录</button>' +
       '<button type="button" class="pill-tab' + (isRegister ? ' is-active' : '') + '" role="tab" aria-selected="' + isRegister + '" data-action="set-login-tab" data-tab="register">注册新账号</button></div>' +
       formHtml + (l.error ? '<div class="error-box" role="alert" style="margin-top:10px;">' + esc(l.error) + '</div>' : '') + '</section>' +
-      '<p class="login-foot">本地演示版 · 数据保存在本机 · 登录状态保存在 HttpOnly Cookie<br>无外部字体、图片与第三方脚本</p></div>';
+      '<p class="login-foot">本地演示版 · 数据保存在本机 · 登录状态保存在 HttpOnly Cookie<br>无外部字体、图片与第三方脚本</p></main>';
   }
 
   /* ---------- onboarding ---------- */
@@ -871,6 +871,7 @@
     var latest = jobs[0];
     return '<div class="app-frame">' + header(state, '管理端', { back: '#/recommendations', adminLink: false }) +
       '<main class="page" id="main">' +
+      '<div class="lab-entry"><a class="btn btn--secondary btn--small lab-entry__link" href="/lab.html" target="_blank" rel="noopener">打开算法调试台（宽屏）</a><span class="lab-entry__hint">独立桌面 · 仅管理员 · 内部调试数据</span></div>' +
       '<div class="callout callout--amber admin-callout"><span class="callout__icon">' + icon('shield') + '</span><span><strong>未同意不抽取；撤回后停止更新，但已有派生保留。</strong><br>只有双方有效同意的会话进入每日结算；撤回只冻结动态，不删除已经生成的画像证据与观察日。这里的所有数字只在管理端可见。</span></div>' +
       '<div class="admin-stats">' +
       '<div class="admin-stat"><div class="admin-stat__label">逻辑日期</div><div class="admin-stat__value">' + esc(data.logical_date || '—') + '</div></div>' +

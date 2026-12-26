@@ -11,10 +11,12 @@ from v1.engine import (
     build_and_serialize_profile, serialize_profile, deserialize_profile,
     profile_public_summary, question_seed, rank_candidates, recommend_detail,
     run_day, card_dynamics, suggest_topics, extract_for_day,
+    # admin-only Lab helpers (docs/v1/LAB.md §5)
+    lab_meta, profile_debug, debug_recommendations, extract_preview,
 )
 ```
 
-模块也可单独 import：`v1.engine.profiles / recommend / settlement / extraction / topics / questions`。
+模块也可单独 import：`v1.engine.profiles / recommend / settlement / extraction / topics / questions / debug`。
 
 ## 公开函数（对齐 `docs/v1/CONTRACT.md` §9）
 
@@ -84,10 +86,24 @@ from v1.engine import (
 - **返回的 raw JSON 顶层不含 `input_message_ids`**（`validate_extraction` 不允许该顶层字段）；证据 `evidence_message_ids` 只引用传入消息的 id。Lead 已同步更新 CONTRACT §9。
 - 可选环境变量：`PI_LOVE_LLM_BASE_URL`（如 `http://127.0.0.1:11434/v1`）、`PI_LOVE_LLM_API_KEY`（可空）、`PI_LOVE_LLM_MODEL`、`PI_LOVE_LLM_TIMEOUT`（秒，默认 10）。任何网络/解析/校验失败都会降级本地结果，不阻塞 run_day。
 
+## Lab 调试接口（admin-only，`docs/v1/LAB.md` §5）
+
+仅由后端 `/api/admin/lab/*` 调用，可返回内部 C/K/S/π/confidence/维度值；**绝不**用于公开端点或公开 DTO。所有函数纯读、无 DB/文件副作用、返回 JSON 可序列化。
+
+| 函数 | 说明 |
+| --- | --- |
+| `lab_meta()` | `{engine, question_count, outcome_values, config, dimensions(41), gate_reason_labels}`；**不含 logical_date**（由后端补）。`config` 含 LAB §1.1 全部键（含 `default_opacity: 1.0`）及 algo 默认配置其他键。dimensions 每项 `{key,label,family,layer,explainable,complement}`。 |
+| `profile_debug(profile_data \| None)` | `{entries:[{key,label,family,layer,explainable,complement,value,confidence,n_obs,updated_day,days}], coverage, mean_confidence, profile_confidence}`；`None`/空/损坏 → `entries=[]` 且三项为 0；不修改入参；coverage 用 onboarding 维度（与 ranker 的 `profile_summary` 同口径，故完整问卷用户 lin 为 1.0）。 |
+| `debug_recommendations(viewer_id, *, profiles, gate, stated_similarity, today, limit=None)` | 返回 `{plan, candidates}`；与公开 `rank_candidates` 使用同一 `_load_profiles`/GateContext/`build_recommendation_plan`（opened 为空），**`limit=None` 时 `plan.items` 顺序与公开 ranked 完全一致**。candidates 按 id 排序、覆盖 profiles keys−viewer（含无画像/损坏项）；每项 `{candidate_id, has_profile, gate:{passed,reasons:[{code,label}]}, score:{c,k,s,pi,c_raw,c_values,c_traits,k_raw,complement_terms:[dimension_key],gate_reasons:[code]}\|null, in_plan, mode, reasons, excluded_reason}`；gate 失败→score=null/reasons=[]；通过未入 plan→`excluded_reason="not_in_plan"`；无画像→`no_profile`。不写曝光/不修改入参；viewer 无有效画像时返回空 plan + 空 candidates（由后端先做 404/409）。 |
+| `extract_preview(conversation_id, day, messages, user_ids)` | 只基于传入消息调用本地/LLM 抽取并 `validate_extraction`，返回 `{provider, raw, validation:{ok,errors}}`；`provider` 反映实际（仅 LLM 成功且被采用才是 `"llm"`，失败/降级为 `"local"`）；不落库、不修改消息。空 messages 不调用 LLM，返回 `raw=null, validation={ok:false,errors:["no_messages"]}`。调用方必须只传 effective 会话中当日且 `>= effective_since` 的 eligible 消息。 |
+
+- **gate 规范化**：algo_ref 原始原因 `blocked/reported/safety_restricted/severe_conflict/expectation_conflict/boundary_conflict/value_redline:<dim>/friend_exit_pool/existing_chat/hidden_or_ended/exposure_cooldown`；debug 输出规范化为短码 `blocked/reported/safety_restricted/severe_conflict/expectation_conflict/boundary_conflict/value_redline/friend/existing_chat/hidden/cooldown`（去重保序）。`gate_reason_labels` 同时含短码和原始别名；`plan.items[].gate_reasons` / `score.gate_reasons` 为 code 字符串列表，`candidates[].gate.reasons` 为 `{code,label}` 对象列表，`excluded_reason` 为短码字符串或 `not_in_plan`/`no_profile`。
+- `extract_for_day_with_provider` 是 `extraction.py` 的内部辅助（`extract_for_day` 公开行为不变），供 preview 返回实际 provider；`__all__` 也导出它。
+
 ## 约定 / 限制
 
 - v1 使用 naive 本地时间；引擎原样保存秒级时间字符串。
 - 调用 `extract_for_day` 前请确保会话有效同意；`run_day` 自动抽取已强制。本地确定性抽取不含网络请求；LLM 路径只在上述环境变量齐全时启用。
 - 同日重放：成功 features 不覆盖；`settled_days` 防止画像重复更新；partial/failed 的补齐依赖后端传入 extraction（见上）。
 - 形态与 `docs/v1/CONTRACT.md` §9 一致；唯一文字偏差是 `extract_for_day` 不返回顶层 `input_message_ids`（契约已更新）。
-- 测试：`python -m unittest discover -s v1/engine/tests -t .`（仓库根目录）或 `python -m unittest v1.engine.tests.test_engine -v`。
+- 测试：`python -m unittest discover -s v1/engine/tests -t .`（仓库根目录，覆盖 `test_engine.py` + `test_debug.py`）或 `python -m unittest v1.engine.tests.test_engine v1.engine.tests.test_debug -v`。

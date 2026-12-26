@@ -10,12 +10,15 @@
 cd D:\AgentProject\Hackson\pi-love
 python v1/run.py
 # 打开 http://127.0.0.1:8000/  → 点「林夏」演示账号一键登录
+# 管理员调试算法：http://127.0.0.1:8000/lab.html（也可从「管理」页顶部进入）
 ```
 
+- v1.1 已更新：**主应用为固定尺寸面板 + 内部滚动**（桌面 430×min(880, 视口−48)，移动端全屏）；**新增管理员算法调试台 `/lab.html`**：画像原始答案/维度 value+confidence、匹配 gate/C/K/S/π/plan、会话 dynamics 存储 vs 卡片/日特征/消息 eligible、抽取只读预览（不落库）、68 项参数与 41 维注册表。契约：[docs/v1/LAB.md](<docs/v1/LAB.md>)。
 - v1 使用说明与 5 分钟验收路径：[v1/README.md](<v1/README.md>)
 - 接口契约：[docs/v1/CONTRACT.md](<docs/v1/CONTRACT.md>)
-- 独立 QA 报告：[docs/v1/QA-REPORT.md](<docs/v1/QA-REPORT.md>)
-- Lead 最终验收报告：[docs/v1/verification-report.md](<docs/v1/verification-report.md>)
+- 独立 QA 报告：[docs/v1/QA-REPORT.md](<docs/v1/QA-REPORT.md>)（§11 为 Lab + 固定面板）
+- Lead 最终验收报告：[docs/v1/verification-report.md](<docs/v1/verification-report.md>)（§8 为 v1.1；含真实 Edge headless 浏览器实测与截图）
+- 真实浏览器截图：[docs/v1/screenshots/](<docs/v1/screenshots/>)（固定面板、管理入口、Lab 画像/匹配/会话/抽取、移动端）
 
 > v1 不依赖 Docker / PostgreSQL / pip 安装（使用本机已有的 Starlette、uvicorn、Pydantic、httpx）；首次启动自动建 SQLite、seed 10 个演示账号并跑一次初始结算。不调用真实 LLM，默认本地确定性抽取；配 `PI_LOVE_LLM_*` 才启用 OpenAI-compatible provider。
 
@@ -68,7 +71,8 @@ pi-love/
 ## v1 自动化验收
 
 ```powershell
-# 独立 QA（真实服务 + 临时 DB/端口；含 API e2e、红线、启动 smoke）
+# 独立 QA（真实服务 + 临时 DB/端口；含 API e2e、红线、Lab 权限/只读、启动 smoke）
+# v1.1 门禁：39 tests + 21/21 live checks PASS
 python scripts/verify_v1.py
 
 # 前端 Node 自测

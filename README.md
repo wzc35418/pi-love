@@ -8,7 +8,7 @@
 
 1:1 私聊是连接的单元；但交织不是把每个人锁进唯一配对，而是让很多人的可能关系彼此交织。
 
-[项目讲解 Deck](<pi-love-deck.html>)（单文件 HTML，DBH 风格；←/→ 翻页，N 备注，第 5 页 3D 分层可拖拽） · [快速开始](#快速开始) · [验证](#验证) · [文档](#文档)
+[项目讲解 Deck](<pi-love-deck.html>)（13 页单文件 HTML，DBH 风格；←/→ 翻页，N 备注，F 全屏） · [鲸鱼对话交互演示](<pi-love-whale-demo.html>)（8 步主线，离线可播） · [快速开始](#快速开始) · [验证](#验证) · [文档](#文档)
 
 | 主应用 | 算法调试台（管理员） |
 | :---: | :---: |
@@ -84,6 +84,7 @@ pi-love/
 ├─ docs/                   # 产品、契约、算法规格、Lab 与浏览器截图
 ├─ scripts/                # 独立验收与原型验证脚本
 ├─ pi-love-deck.html       # 项目讲解 Deck（单文件离线）
+├─ pi-love-whale-demo.html # 鲸鱼对话交互演示（单文件离线）
 ├─ requirements.txt        # v1 运行依赖
 ├─ start-v1.bat / start-lab.bat
 └─ AGENTS.md               # 协作约定
@@ -96,3 +97,4 @@ pi-love/
 - [算法调试台契约](<docs/v1/LAB.md>)
 - [算法规格与参考实现说明](<docs/prototype/algorithm/algorithm-spec.md>)
 - [项目讲解 Deck](<pi-love-deck.html>)
+- [鲸鱼对话交互演示](<pi-love-whale-demo.html>)

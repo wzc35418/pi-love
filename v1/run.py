@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pi-love v1 launcher.
+"""交织 v1 launcher.
 
 Run from the repository root:
 
@@ -31,7 +31,7 @@ def main() -> None:
     app = create_app()
     host = os.environ.get("PI_LOVE_HOST", "127.0.0.1")
     port = int(os.environ.get("PI_LOVE_PORT", "8000"))
-    print(f"pi-love v1 -> http://{host}:{port}/")
+    print(f"交织 v1 -> http://{host}:{port}/")
     print("demo users: POST /api/auth/demo or use the login page's demo buttons")
     uvicorn.run(app, host=host, port=port, log_level="info")
 

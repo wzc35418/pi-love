@@ -1,4 +1,4 @@
-# pi-love v1 · 前端（API 驱动的静态 SPA）
+# 交织 v1 · 前端（API 驱动的静态 SPA）
 
 `v1/web/` 是 v1 本地可验收版的前端：**纯静态 HTML / CSS / JS，无构建、无外网依赖**，由 `python v1/run.py` 的后端同源托管在 `/`，直接调用 `docs/v1/CONTRACT.md` 的 `/api/*`。它不复用 `prototype/web` 的 mock store 或 mock 题库——登录、题目、推荐、会话、消息、动态、管理端全部来自真实 v1 API。
 

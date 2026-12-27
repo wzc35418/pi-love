@@ -35,12 +35,12 @@ echo Starting team test server on port %PORT% with a temporary database...
 echo Default database will NOT be touched. DB: %DB%
 set "PI_LOVE_DB_PATH=%DB%"
 set "PI_LOVE_PORT=%PORT%"
-start "pi-love team test server" cmd /k python v1\run.py
+start "交织 team test server" cmd /k python v1\run.py
 
 echo Waiting for the server to become ready...
 powershell -NoProfile -Command "for($i=0;$i -lt 80;$i++){ try { $r=Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 'http://127.0.0.1:8001/api/demo/users'; if($r.StatusCode -eq 200){exit 0} } catch {}; Start-Sleep -Milliseconds 250 }; exit 1"
 if errorlevel 1 (
-  echo [WARN] Server did not respond in time. Check the "pi-love team test server" window for errors.
+  echo [WARN] Server did not respond in time. Check the "交织 team test server" window for errors.
 ) else (
   echo Server is ready.
 )
@@ -51,7 +51,7 @@ echo.
 echo Main app : %APP_URL%
 echo Admin lab: %LAB_URL%
 echo Demo login: click "Lin Xia" on the login page, or use password pilove-demo-2026.
-echo Fresh start: close the "pi-love team test server" window, then run start-team-test.bat fresh
-echo Keep the "pi-love team test server" console window open; press Ctrl+C there to stop.
+echo Fresh start: close the "交织 team test server" window, then run start-team-test.bat fresh
+echo Keep the "交织 team test server" console window open; press Ctrl+C there to stop.
 echo.
 endlocal

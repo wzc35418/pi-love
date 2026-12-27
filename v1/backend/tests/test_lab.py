@@ -841,7 +841,7 @@ class LabSelfTest(unittest.TestCase):
         r = self.client.get("/some/spa/route")
         self.assertEqual(r.status_code, 200)
         self.assertIn("text/html", r.headers.get("content-type", ""))
-        self.assertIn("pi-love", r.text.lower())
+        self.assertIn("交织", r.text)
         r = self.client.get("/api/definitely-not-real")
         self.assertEqual(r.status_code, 404)
         self.assertEqual(r.json()["error"]["code"], "not_found")

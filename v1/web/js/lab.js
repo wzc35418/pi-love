@@ -1,4 +1,4 @@
-/* pi-love v1 · 算法调试台（独立桌面控制台）
+/* 交织 v1 · 算法调试台（独立桌面控制台）
  * - 仅管理员数据：/api/me 判定 is_admin 后才请求 /api/admin/lab/*
  * - 无构建、无外网、无 inline handler；所有动态文本转义
  * - 可单独在 Node 中加载（无 document 时不自动启动）用于自测

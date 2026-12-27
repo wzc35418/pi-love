@@ -1,4 +1,4 @@
-/* pi-love v1 web — Node self-test (no dependencies, mock fetch, pure views/router checks).
+/* 交织 v1 web — Node self-test (no dependencies, mock fetch, pure views/router checks).
  * Run: node v1/web/qa/selftest.js
  */
 'use strict';
@@ -1034,7 +1034,7 @@ async function testLab(V) {
     failures.push('UNCAUGHT TEST ERROR: ' + (err && err.stack ? err.stack : String(err)));
   }
   console.log('\n============================================');
-  console.log('pi-love v1 web self-test: ' + passed + ' passed, ' + failed + ' failed');
+  console.log('交织 v1 web self-test: ' + passed + ' passed, ' + failed + ' failed');
   if (failed === 0) console.log('ALL CHECKS PASSED');
   else console.log('FAILED CHECKS:\n' + failures.map((f) => ' - ' + f).join('\n'));
   process.exitCode = failed ? 1 : 0;

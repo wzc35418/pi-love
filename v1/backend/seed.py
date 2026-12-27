@@ -1,4 +1,4 @@
-"""Seed / reset demo data for pi-love v1 (docs/v1/CONTRACT.md §7.1).
+"""Seed / reset demo data for 交织 v1 (docs/v1/CONTRACT.md §7.1).
 
 10 demo accounts (all admin, password ``pilove-demo-2026``), all with completed
 questionnaire profiles built through ``v1.engine``; four seeded conversations

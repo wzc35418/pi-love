@@ -1,4 +1,4 @@
-# pi-love v1 backend
+# 交织 v1 backend
 
 Starlette + stdlib `sqlite3` implementation of `docs/v1/CONTRACT.md` §1–§5, plus
 SPA static hosting for `v1/web/`. No pip installs / FastAPI / SQLAlchemy /

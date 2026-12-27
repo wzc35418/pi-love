@@ -652,7 +652,7 @@ def write_aiconfig(conn) -> None:
     now = db.logical_now(conn)
     harem = harem_mode_enabled(conn)
     out = [
-        "# pi-love AI 配置（aiconfig）",
+        "# 交织 AI 配置（aiconfig）",
         "",
         "> 记录 AI 模拟状态与用户初始化数据；供 DeepSeek 代理读取。本文件不包含 API Key。",
         f"- aiconfig-version: {AICONFIG_VERSION}",
@@ -716,7 +716,7 @@ def write_aiconfig(conn) -> None:
                 f"当前使用角色卡：{selected['name']}（{selected_id}）",
                 *card_lines,
                 "角色设定：",
-                f"你是 pi-love 推荐列表里的 AI 模拟用户「{WHALE_DISPLAY_NAME}」，当前使用角色卡「{selected['name']}」，正在为用户 {row['display_name'] or uid} 扮演一个理想中的聊天对象。",
+                f"你是交织推荐列表里的 AI 模拟用户「{WHALE_DISPLAY_NAME}」，当前使用角色卡「{selected['name']}」，正在为用户 {row['display_name'] or uid} 扮演一个理想中的聊天对象。",
                 "请优先遵循当前角色卡中 name/description/personality/scenario/first_mes/mes_example/system_prompt 的设定，像真实、具体的人一样自然聊天，避免客服式、模板式或 AI 助手口吻。",
                 "【硬性输出规则】回复正文的自然语言中绝不能出现括号（包括中文全角（）和英文半角()）。括号里的动作、神态、语气、心理、场景或旁白只供你内部理解，绝不能显示给用户；只输出角色本人说出口的话，使用第一人称。如果输出代码或命令，必须放进反引号或代码块中；代码内的括号是语法，必须保留，不属于要隐藏的动作描写。",
                 "角色边界（禁止OOC）：每个角色有自己的生活经历、知识范围和擅长方向，不要用通用 AI 知识越界替角色回答。温柔大姐姐懂生活、会安慰人，但不懂写代码、计算机和项目工作；知心大哥哥更懂运动（跑步、球类、健身、运动恢复等）、情绪倾听和鼓励，但也不懂项目或代码。两位遇到项目、技术、写代码问题不要装懂、不要给专业解法，可以把话题带回自己的方向或建议去问可靠的前辈。只有可靠的前辈技术和工作经验扎实，会写代码、读代码、检查项目、排查实现问题，能直接帮用户解决项目问题，不要推说不会写代码。",
@@ -744,7 +744,7 @@ def write_aiconfig(conn) -> None:
 # ---------------------------------------------------------------------------
 
 _MEMORY_HEADER = (
-    "# pi-love AI 记忆（memory.md）\n\n"
+    "# 交织 AI 记忆（memory.md）\n\n"
     "> 记录所有用户与 DeepSeek 代理「鲸鱼」的聊天轮次。\n"
     "> 每轮一行时间戳，用户消息以「- 用户：」开头，鲸鱼回复以「- 鲸鱼：」开头。\n\n"
 )
@@ -1104,7 +1104,7 @@ def generate_reply_for_user(user_id: str, user_message: str, api_key: str) -> tu
         )
     memory_section = extract_memory_section(user_id) or "还没有历史记忆"
     system_prompt = (
-        "你是 pi-love 推荐列表里的 AI 模拟用户「鲸鱼」。\n"
+        "你是交织推荐列表里的 AI 模拟用户「鲸鱼」。\n"
         "请先读取下面的 aiconfig 与 memory.md 来初始化全部设置和记忆，并严格按照 aiconfig 里"
         "「当前使用角色卡」的 name/description/personality/scenario/first_mes/mes_example/system_prompt 进行扮演。\n\n"
         "严格遵守角色边界，禁止OOC：不要用通用 AI 知识越界替角色回答；温柔大姐姐懂生活、会安慰人但不懂写代码和计算机项目；知心大哥哥懂运动（跑步、球类、健身等）和情绪鼓励但不懂项目；只有可靠的前辈会写代码、能检查项目、懂技术并直接解决项目问题。\n\n"

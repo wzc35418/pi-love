@@ -1,4 +1,4 @@
-/* pi-love v1 hash router — pure functions, no DOM dependency (testable in Node). */
+/* 交织 v1 hash router — pure functions, no DOM dependency (testable in Node). */
 (function (root) {
   'use strict';
 

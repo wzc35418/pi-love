@@ -1,4 +1,4 @@
-/* pi-love v1 app — API-driven static SPA (hash routing, same-origin fetch). */
+/* 交织 v1 app — API-driven static SPA (hash routing, same-origin fetch). */
 (function () {
   'use strict';
 
@@ -118,7 +118,7 @@
     setScrollY(y);
   }
   function renderLoading(title) {
-    if (appEl) appEl.innerHTML = V.loadingPage(state, title || 'pi-love');
+    if (appEl) appEl.innerHTML = V.loadingPage(state, title || '交织');
     if (overlayEl) overlayEl.innerHTML = '';
   }
   function stopPolling() {
@@ -188,7 +188,7 @@
     state.route = route;
     state.ui.routeError = null;
     state.ui.chatDraft = '';
-    document.title = 'pi-love · ' + R.routeTitle(route.name);
+    document.title = '交织 · ' + R.routeTitle(route.name);
 
     if (route.name === 'login') {
       state.login.error = null;

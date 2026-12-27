@@ -1,4 +1,4 @@
-/* pi-love v1 API client — same-origin fetch, HttpOnly cookie session. No mock data. */
+/* 交织 v1 API client — same-origin fetch, HttpOnly cookie session. No mock data. */
 (function (root) {
   'use strict';
 

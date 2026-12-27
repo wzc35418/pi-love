@@ -1,4 +1,4 @@
-"""Starlette application for the pi-love v1 local acceptance build.
+"""Starlette application for the 交织 v1 local acceptance build.
 
 Entry point: ``create_app() -> Starlette`` (see ``v1/run.py`` and
 ``docs/v1/CONTRACT.md``).  Only stdlib sqlite3 + Starlette (uvicorn is used by
@@ -278,7 +278,7 @@ async def register(request: Request) -> JSONResponse:
             conn.execute(
                 "INSERT INTO users (id, display_name, email, password_hash, salt, is_admin, is_seed, "
                 "avatar_color, tagline, created_at) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)",
-                (uid, display_name, email, pw_hash, salt, color, "刚来到 pi-love 的新朋友", now),
+                (uid, display_name, email, pw_hash, salt, color, "刚来到交织的新朋友", now),
             )
             token = create_session(conn, uid)
         user = services.get_user(conn, uid)

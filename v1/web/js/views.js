@@ -1,4 +1,4 @@
-/* pi-love v1 views — pure HTML-string templates (pilotable in Node, no DOM dependency). */
+/* 交织 v1 views — pure HTML-string templates (pilotable in Node, no DOM dependency). */
 (function (root) {
   'use strict';
 
@@ -263,7 +263,7 @@
     var date = me && me.logical_date ? '<span class="date-chip">' + esc(me.logical_date) + '</span>' : '';
     var admin = (me && me.user && me.user.is_admin && opts.adminLink !== false) ? '<a class="pill-link" href="#/admin">管理</a>' : '';
     var left = opts.back ? '<a class="icon-btn" href="' + esc(opts.back) + '" aria-label="返回">' + icon('back') + '</a>' : '';
-    var brand = opts.back ? '<div class="topbar__title">' + esc(title || '') + '</div>' : '<div class="topbar__brand">' + esc(title || 'pi-love') + '</div>';
+    var brand = opts.back ? '<div class="topbar__title">' + esc(title || '') + '</div>' : '<div class="topbar__brand">' + esc(title || '交织') + '</div>';
     return '<header class="topbar"><div class="topbar__row">' + left + brand +
       '<div class="topbar__right">' + date + admin + '</div></div>' +
       (opts.sub ? '<div class="topbar__sub">' + esc(opts.sub) + '</div>' : '') + '</header>';
@@ -280,7 +280,7 @@
     }).join('') + '</nav>';
   }
   function frame(state, active, content) {
-    return '<div class="app-frame">' + header(state, 'pi-love') + '<main class="page page--with-nav" id="main">' + content + '</main>' + tabbar(active) + '</div>';
+    return '<div class="app-frame">' + header(state, '交织') + '<main class="page page--with-nav" id="main">' + content + '</main>' + tabbar(active) + '</div>';
   }
   function loadingBlock(label) {
     return '<div class="loading" role="status"><span class="spinner"></span><span>' + esc(label || '正在加载…') + '</span></div>';
@@ -292,11 +292,11 @@
     return '<div class="empty"><div class="empty__title">' + esc(title) + '</div>' + (line ? '<div>' + esc(line) + '</div>' : '') + (actionHtml ? '<div class="btn-row" style="justify-content:center;margin-top:10px;">' + actionHtml + '</div>' : '') + '</div>';
   }
   function loadingPage(state, title) {
-    return '<div class="app-frame">' + header(state, title || 'pi-love', { adminLink: false }) +
+    return '<div class="app-frame">' + header(state, title || '交织', { adminLink: false }) +
       '<main class="page" id="main">' + loadingBlock('正在加载…') + '</main></div>';
   }
   function errorPage(state, message) {
-    return '<div class="app-frame">' + header(state, 'pi-love', { adminLink: false }) +
+    return '<div class="app-frame">' + header(state, '交织', { adminLink: false }) +
       '<main class="page" id="main"><div class="state-panel" role="alert"><div class="state-panel__title">没能加载</div>' +
       '<div class="state-panel__text">' + esc(message || '请求没有成功，请稍后再试。') + '</div>' +
       '<div class="btn-row"><button type="button" class="btn btn--primary btn--small" data-action="retry-route">重试</button>' +
@@ -304,7 +304,7 @@
       '</div></div></main></div>';
   }
   function notFound(state) {
-    return '<div class="app-frame">' + header(state, 'pi-love', { adminLink: false }) +
+    return '<div class="app-frame">' + header(state, '交织', { adminLink: false }) +
       '<main class="page" id="main"><div class="state-panel"><div class="state-panel__title">这里没有内容</div>' +
       '<div class="state-panel__text">链接可能已经失效，或者这个页面不存在。</div>' +
       '<div class="btn-row"><a class="btn btn--primary btn--small" href="#/recommendations">回推荐</a></div></div></main></div>';
@@ -339,7 +339,7 @@
         '<p class="form-hint">演示账号可直接用邮箱 + 密码登录，或点击上方账号一键进入。</p></form>';
     return '<main class="login-wrap" id="main"><div class="login-hero">' +
       '<span class="login-hero__mark" aria-hidden="true">♡</span>' +
-      '<h1>pi-love</h1><p>慢一点认识，认真一点靠近。</p>' +
+      '<h1>交织</h1><p>慢一点认识，认真一点靠近。</p>' +
       '<div><span class="date-chip">逻辑日期：' + esc(dateText) + '</span></div></div>' +
       '<section class="card login-card"><div class="section__head"><h2>演示账号 · 一键登录</h2><span class="muted small">本地演示</span></div>' + demoHtml + '</section>' +
       '<section class="card login-card"><div class="pill-tabs" role="tablist">' +
@@ -409,13 +409,13 @@
     var d = ob.data;
     var me = state.me;
     if (!d) {
-      return '<div class="app-frame">' + header(state, 'pi-love', { adminLink: false }) + '<main class="page" id="main">' + (ob.error ? errorBox(ob.error, 'retry-route', '重试') : loadingBlock('正在加载题目…')) + '</main></div>';
+      return '<div class="app-frame">' + header(state, '交织', { adminLink: false }) + '<main class="page" id="main">' + (ob.error ? errorBox(ob.error, 'retry-route', '重试') : loadingBlock('正在加载题目…')) + '</main></div>';
     }
     var qs = Array.isArray(d.questions) ? d.questions : [];
     var answers = ob.answers || {}, skipped = ob.skipped || {};
     var done = countAnswered(qs, answers, skipped);
     var cards = qs.map(function (q, i) { return questionCard(q, i, d.total || qs.length, answers[q.id], !!skipped[q.id]); }).join('');
-    return '<div class="app-frame">' + header(state, 'pi-love', { adminLink: false, right: '' }) +
+    return '<div class="app-frame">' + header(state, '交织', { adminLink: false, right: '' }) +
       '<main class="onb-wrap" id="main">' +
       '<div class="onb-intro"><h1>先认识一下你</h1><p>没有对错，选你此刻真实的感觉就好。每题都可以跳过，提交后不能修改。</p>' +
       '<div class="onb-meta"><span class="badge badge--quiet">共 ' + esc(d.total || qs.length) + ' 题</span><span class="badge badge--quiet">可跳过</span>' +

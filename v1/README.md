@@ -12,20 +12,17 @@ python v1/run.py
 # 打开 http://127.0.0.1:8000/
 ```
 
-### Windows 双击 .bat（推荐给非开发队友）
+### Windows 一键脚本
 
 仓库根目录：
 
 | bat | 说明 |
 | --- | --- |
-| `start-team-test.bat` | **测试专用**：临时库 `.tmp\team-test.sqlite3` + 端口 `8001`，自动打开主应用 `http://127.0.0.1:8001/` 和 Lab `http://127.0.0.1:8001/lab.html`；**不碰默认库**。加参数 `fresh` 可重建临时库（先关闭旧的 team test 服务窗口） |
 | `start-v1.bat` | 默认库、端口 `8000`，打开主应用；服务已在运行则只打开浏览器 |
 | `start-lab.bat` | 打开 Lab `/lab.html`（服务未启动会先启动） |
 | `verify-v1.bat` | 跑独立 QA 门禁（40 tests + 21 live checks；使用临时库/端口，不碰默认库） |
 
-> bat 会打开一个服务控制台窗口（`pi-love v1 server` / `pi-love team test server`）；保持它打开，Ctrl+C 或关窗口即停止。手动命令方式（不使用 bat）仍见下文。
->
-> **上游更新监听**：使用 **DSH 原生自动化任务**（`schedule` 工具 / 侧栏「自动化任务」）把检查 prompt 定时投递回本会话，由 agent 拉取、跑门禁、写报告；不再使用自定义后台 watcher。流程与报告格式见 [`docs/v1/UPSTREAM-WATCH.md`](../docs/v1/UPSTREAM-WATCH.md)。
+> bat 会打开一个服务控制台窗口；保持它打开，Ctrl+C 或关窗口即停止。手动命令方式仍见下文。
 
 可选环境变量：
 
@@ -46,7 +43,7 @@ python v1/run.py
 - **固定面板**：桌面主应用是 430px × `min(880px, 视口−48px)` 的固定面板，header / 底部导航 / 聊天输入固定，只有内容区滚动；移动端为全屏面板同样内滚。页面不再整体滚动。
 - **算法调试台**：管理员在主应用「管理」页顶部点「打开算法调试台（宽屏）」，或直接打开 `http://127.0.0.1:8000/lab.html`。调试台只对管理员显示数据，包含：画像（原始答案/维度 value+confidence）、匹配门控/打分 C/K/S/π/plan、会话 consent/dynamics 存储 vs 卡片/A7L7/日特征/消息 eligible、抽取只读预览（不落库）、参数与 41 维注册表。契约见 [`docs/v1/LAB.md`](../docs/v1/LAB.md)。
 
-## 明天验收：5 分钟主路径
+## 5 分钟演示路径
 
 1. 打开首页 → 点「林夏」演示登录（`is_admin=1`，可进管理页）。推荐页有 5 位候选（顾青柠、白露、温以宁、江晚、陈予安）；**没有任何分数/百分比/原始答案**。
 2. 点「顾青柠」→ 详情显示「可能的共同点 / 可能的互补点」；「开始聊天」进入会话。匹配开关默认开启，可直接聊天。
@@ -107,9 +104,7 @@ python -m unittest discover -s v1/engine/tests -t .
 python -m unittest discover -s v1/backend/tests -t .
 ```
 
-**队友测试清单**：[`docs/v1/TEAM-TEST-CHECKLIST.md`](../docs/v1/TEAM-TEST-CHECKLIST.md)（含启动、账号、分工、逐项勾选、缺陷模板、回填表；建议用临时 DB 测试）。
-
-最终结果见 [`docs/v1/verification-report.md`](../docs/v1/verification-report.md)（v1.1 追加见 §8）；独立 QA 报告见 [`docs/v1/QA-REPORT.md`](../docs/v1/QA-REPORT.md)（§11 为 Lab + 固定面板）；接口契约见 [`docs/v1/CONTRACT.md`](../docs/v1/CONTRACT.md)；Lab 契约见 [`docs/v1/LAB.md`](../docs/v1/LAB.md)。v1.1 门禁：**40 tests + 21/21 live checks PASS**；真实浏览器截图在 [`docs/v1/screenshots/`](../docs/v1/screenshots/)。
+接口契约见 [`docs/v1/CONTRACT.md`](../docs/v1/CONTRACT.md)，Lab 契约见 [`docs/v1/LAB.md`](../docs/v1/LAB.md)。最近一次本地门禁：**40 tests + 21/21 live checks PASS**；真实浏览器截图在 [`docs/v1/screenshots/`](../docs/v1/screenshots/)。
 
 ## v1 与生产目标的已知偏差（诚实说明）
 
@@ -122,6 +117,6 @@ python -m unittest discover -s v1/backend/tests -t .
 
 ## 自测与限制
 
-- 当前环境无 PostgreSQL/Docker；v1 由 **独立 QA 的 API 端到端 + Lab 权限/只读测试（40 tests）+ Node 前端自测（433）+ 真实启动 smoke（21 live checks）** 验收；owner 自测为 engine 56 / backend 36。
-- Lead 已在本机用 **Edge headless + puppeteer-core** 实测主应用固定面板、聊天输入固定、390×844 移动端、Lab 五区与抽取预览，截图归档在 `docs/v1/screenshots/`（`docs/v1/verification-report.md` §8.3）。**人工触屏/滚动惯性与视觉偏好仍需你在本机过一遍**；真实的 `PI_LOVE_LLM_*` provider、`failed` outcome 与并发仍未验证（见最终报告 §8.5）。
+- 当前环境无 PostgreSQL/Docker；v1 由 独立验收包含 API 端到端 + Lab 权限/只读测试（40 tests）、Node 前端自测（433）与真实启动 smoke（21 live checks）；模块自测为 engine 56 / backend 36。
+- 已用 **Edge headless + puppeteer-core** 实测主应用固定面板、聊天输入固定、390×844 移动端、Lab 五区与抽取预览，截图归档在 `docs/v1/screenshots/`。真实的外部 `PI_LOVE_LLM_*` provider、`failed` outcome 与并发尚未验证。
 - 任何异常请先看终端输出与 `GET /api/admin/state` / jobs；删掉 `v1/data/v1.sqlite3` 或管理页重置可恢复初始 seed（会清空当前本地演示数据，包含你已创建的会话；请先确认）。

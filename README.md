@@ -1,93 +1,57 @@
 # pi-love
 
-以「我爱你」为主题的连接产品：不以社会身份或金钱实力给人分类，而以**价值观与精神契合**为基础，同时允许**兴趣、节奏、表达方式上的互补**，让志同道合但距离很远的人可以一对一私聊，慢慢成为朋友或恋人。
+> 让价值观先相遇，让关系自己生长。
 
-> 当前阶段：**v1 本地可验收版（48 小时 × 2 人 + AI）**。已从静态原型推进到可运行的全栈本地版：Starlette + SQLite + API 驱动的 SPA，覆盖登录、问卷、推荐、私聊、账号级匹配开关（默认开启）、每日结算/时间旅行、会话卡片淡化、好友、隐藏/结束/恢复、屏蔽/举报、管理员日志。尚未做生产部署、PostgreSQL、真实第三方 LLM 必选接入与安全加固。
+pi-love 是一个以「我爱你」为主题的 1:1 连接产品：不以社会身份或金钱实力给人分类，也不以“匹配度”给人打分；以**价值观与精神契合**为基础，同时允许**兴趣、节奏、表达方式上的互补**，让关系在可解释的推荐、私聊与时间里慢慢发生。
 
-## 🚀 明天验收：一键启动 v1
+[项目讲解 Deck](<pi-love-deck.html>)（单文件 HTML，DBH 风格；←/→ 翻页，N 备注，第 5 页 3D 分层可拖拽） · [快速开始](#快速开始) · [验证](#验证) · [文档](#文档)
+
+| 主应用 | 算法调试台（管理员） |
+| :---: | :---: |
+| ![pi-love 主应用](docs/v1/screenshots/01-main-recommendations.png) | ![算法调试台](docs/v1/screenshots/04-lab-match.png) |
+
+## 当前版本
+
+**v1.1 本地可运行原型**：从问卷、推荐、私聊到关系动态的完整闭环，链路为 Starlette + SQLite + 静态 SPA + Python 算法参考实现；无需构建，默认不依赖外部服务。
+
+- 首轮 11 题、41 维注册表；缺失维度不当作 0，也不当作相似。
+- 推荐只展示顺序、公开摘要与共同/互补理由；不展示分数、答案或内部特征。
+- 结算窗口为 `T−7…T−1`；管理端可触发结算与时间旅行。淡化只作用于会话列表卡片的排序和透明度，聊天气泡不变。
+- 好友置顶不淡化；支持隐藏 / 结束 / 恢复、屏蔽 / 举报；账号级匹配开关默认开启。
+- 管理员宽屏算法调试台 `/lab.html`：画像、匹配、会话动态、只读抽取预览与参数。
+- 可选 AI 模拟角色「鲸鱼」：在「我的」配置 DeepSeek API Key 后启用，用于对话体验演示，不参与匹配评分。
+
+> v1.1 是本地原型，不是生产系统；与生产蓝图的偏差见[已知边界与未验证项](#已知边界与未验证项)。
+
+## 快速开始
+
+要求：Python 3.12+（依赖见 [requirements.txt](<requirements.txt>)）；Node.js 仅用于前端自测。
 
 ```powershell
-cd D:\AgentProject\Hackson\pi-love
+python -m pip install -r requirements.txt
 python v1/run.py
-# 打开 http://127.0.0.1:8000/  → 点「林夏」演示账号一键登录
-# 管理员调试算法：http://127.0.0.1:8000/lab.html（也可从「管理」页顶部进入）
+# 主应用：http://127.0.0.1:8000/
+# 算法调试台：http://127.0.0.1:8000/lab.html
 ```
 
-**Windows 双击启动（.bat，仓库根目录）**：
+- 点「林夏」一键演示登录；演示账号统一密码为 `pilove-demo-2026`（仅用于本地演示，生产前必须移除/限制演示登录）。
+- Windows 也可双击 `start-v1.bat` 启动，`start-lab.bat` 打开算法调试台。
+- 首次启动自动建库、seed 10 个演示账号并执行一次初始结算；管理页可重置演示数据。
+- 更多页面、演示路径、环境变量与接口说明见 [v1 运行说明](<v1/README.md>)。
 
-| 文件 | 作用 |
-| --- | --- |
-| `start-v1.bat` | 启动 v1（默认库、8000），就绪后打开主应用；服务已运行则直接打开 |
-| `start-lab.bat` | 打开算法调试台 `/lab.html`；服务未启动会先启动 |
-| `start-team-test.bat` | **队友测试专用**：临时库 `.tmp\team-test.sqlite3` + 端口 **8001**，不碰默认库；同时打开主应用与 Lab |
-| `start-team-test.bat fresh` | 先清空临时库再启动（需先关闭旧的 team test 服务窗口） |
-| `verify-v1.bat` | 运行独立 QA 门禁（40 tests + 21 live checks，约 40 秒） |
+## 设计原则
 
-> bat 会弹出一个服务控制台窗口（`pi-love v1 server` / `pi-love team test server`）；保持该窗口打开，按 Ctrl+C 或关闭窗口即停止服务。bat 只负责启动，不修改代码或默认数据库。
+- **底线是硬门控**：屏蔽 / 举报、安全限制、严重冲突、明确关系预期冲突、价值观红线、可见性排除；命中任意一条即退出推荐，不进入加权求和。
+- **相近与互补分开算**：`C` 只看 values / traits 的置信度加权相近度；`K` 只在 interests / style 计算，且仅在通过底线与 `C_V ≥ 0.55` 时有正贡献；差异先扣冲突，不自动等于互补。
+- **排序可解释**：`S = π_u·C + (1−π_u)·K`；`π_u` 当前是用户明示倾向的先验，行为学习尚未启用。对外不返回 `S` / `C` / `K`。
+- **关系可退可回**：淡化不删除；7 天窗口 + 存在感地板 + 新会话宽限期；好友置顶；重新互动可抬回 recency；系统不自动隐藏或删除关系。
+- **同意是账号级开关**：默认开启、可随时关闭；关闭后停止更新自己的画像，已有派生保留；重新开启后的下一次结算补算窗口内消息；普通聊天照常。
+- **AI 只做体验演示**：鲸鱼不参与匹配评分，也不能作为算法有效性的证据；人是否靠近，最终由用户自己决定。
 
-- v1.1 已更新：**主应用为固定尺寸面板 + 内部滚动**（桌面 430×min(880, 视口−48)，移动端全屏）；**新增管理员算法调试台 `/lab.html`**：画像原始答案/维度 value+confidence、匹配 gate/C/K/S/π/plan、会话 dynamics 存储 vs 卡片/日特征/消息 eligible、抽取只读预览（不落库）、68 项参数与 41 维注册表。契约：[docs/v1/LAB.md](<docs/v1/LAB.md>)。
-- v1 使用说明与 5 分钟验收路径：[v1/README.md](<v1/README.md>)
-- 队友测试清单：[docs/v1/TEAM-TEST-CHECKLIST.md](<docs/v1/TEAM-TEST-CHECKLIST.md>)
-- 上游更新检查：[docs/v1/UPSTREAM-WATCH.md](<docs/v1/UPSTREAM-WATCH.md>)（手动检查流程；不再保留自动任务，报告在 gitignored 的 `docs/v1/upstream-watch/`）
-- 接口契约：[docs/v1/CONTRACT.md](<docs/v1/CONTRACT.md>)
-- 独立 QA 报告：[docs/v1/QA-REPORT.md](<docs/v1/QA-REPORT.md>)（§11 为 Lab + 固定面板）
-- Lead 最终验收报告：[docs/v1/verification-report.md](<docs/v1/verification-report.md>)（§8 为 v1.1；含真实 Edge headless 浏览器实测与截图）
-- 真实浏览器截图：[docs/v1/screenshots/](<docs/v1/screenshots/>)（固定面板、管理入口、Lab 画像/匹配/会话/抽取、移动端）
-- 项目讲解 Deck（单文件 HTML、DBH 风格、离线可播放）：[pi-love-deck.html](<pi-love-deck.html>)（←/→ 翻页，N 演者备注，F 全屏；第 5 页 3D 分层可拖拽旋转）
-
-> v1 不依赖 Docker / PostgreSQL / pip 安装（使用本机已有的 Starlette、uvicorn、Pydantic、httpx）；首次启动自动建 SQLite、seed 10 个演示账号并跑一次初始结算。不调用真实 LLM，默认本地确定性抽取；配 `PI_LOVE_LLM_*` 才启用 OpenAI-compatible provider。
-
-## 先读什么
-
-- [软件设想（第二版）](<软件设想-整理-v2.md>)：产品依据，含已确认事项。
-- [开发计划书（48 小时 × 2 人版）](<docs/开发计划书-v1.md>)：范围、技术栈、数据模型、算法实现方向、48h 排期与待确认项。
-- [v1 接口契约](<docs/v1/CONTRACT.md>)：v1 端点、seed 剧本、红线与生产偏差。
-- [v1 总览（运行/验收）](<v1/README.md>)：可运行版的启动、演示与自动化命令。
-- [原型自动化目标](<docs/prototype/AUTOMATION.md>)：第一阶段原型目标与红线（历史阶段可参考）。
-- [原型总入口](<docs/prototype/README.md>)：UX、数据 / API、算法参考实现与验证报告的聚合页。
-
-## 原型入口
-
-- 可点击原型：[prototype/web/index.html](<prototype/web/index.html>)（本地 mock，无需后端 / 网络；打开说明见 [prototype/web/README.md](<prototype/web/README.md>)）
-- 算法规格与参考实现：[docs/prototype/algorithm/algorithm-spec.md](<docs/prototype/algorithm/algorithm-spec.md>)、[prototype/algo_ref/](<prototype/algo_ref/>)
-- 数据模型与 API 契约：[docs/prototype/data/](<docs/prototype/data/>)、[docs/prototype/api/](<docs/prototype/api/>)
-- 验证报告：[docs/prototype/verification-report.md](<docs/prototype/verification-report.md>)
-
-## 已确认的关键口径
-
-- **48 小时、2 人、有 AI 辅助开发**；原型按 48h Demo-P0 收敛。
-- 匹配为**账号级开关、默认开启、可随时关闭**，不要求双方同意；开启者自己的消息用于更新自己的画像，会话动态仅在双方都开启时更新。
-- **关闭后停止更新**：不新增 / 不更新关闭者的画像；已有派生保留、不删除；重新开启后，下一次结算会补算结算窗口内关闭期间的消息；普通聊天照常。
-- 淡化只作用于**会话列表卡片**的排序和透明度，聊天内消息气泡不变。
-- 不显示匹配分数或问题答案；底线（价值观冲突、屏蔽 / 举报、明确关系预期冲突）不可被互补抵消。
-- 核心红线见 [docs/prototype/AUTOMATION.md](<docs/prototype/AUTOMATION.md>) 第 3 节。
-
-## 目录
-
-```text
-pi-love/
-  v1/                        # ★ v1 本地可验收版
-    run.py                   # 启动入口：python v1/run.py
-    backend/                 # Starlette + SQLite + API + seed
-    engine/                  # 算法桥：画像/推荐/结算/本地抽取（封装 algo_ref）
-    web/                     # API 驱动的静态 SPA
-    tests/                   # 独立端到端 API 验收
-    README.md                # v1 运行/验收说明
-  docs/
-    v1/                      # v1 契约 / QA 报告 / 验收报告
-    开发计划书-v1.md
-    prototype/               # 第一阶段原型文档与独立审查
-  prototype/
-    web/                     # 第一阶段可点击原型（静态 mock）
-    algo_ref/                # 算法参考实现与测试（非生产代码）
-  scripts/                   # 自动化验证脚本（verify_v1.py / verify_prototype.py）
-```
-
-## v1 自动化验收
+## 验证
 
 ```powershell
-# 独立 QA（真实服务 + 临时 DB/端口；含 API e2e、红线、Lab 权限/只读、启动 smoke）
-# v1.1 门禁：40 tests + 21/21 live checks PASS
+# 独立验收（真实服务 + 临时 DB/端口；API e2e、红线、Lab 权限/只读、启动 smoke）
 python scripts/verify_v1.py
 
 # 前端 Node 自测
@@ -98,28 +62,33 @@ python -m unittest discover -s v1/backend/tests -t .
 python -m unittest discover -s v1/engine/tests -t .
 ```
 
-## 原型（第一阶段，历史保留）本地运行
+最近一次本地结果（2026-12-27）：独立门禁 **40 tests + 21/21 live checks PASS**；模块自测 web 433 / backend 36 / engine 56。真实浏览器截图见 [docs/v1/screenshots/](<docs/v1/screenshots/>)。
 
-```powershell
-# 1) 可点击原型（纯静态；无需构建 / 无外网依赖）
-python -m http.server 5173 --directory prototype/web
-# 浏览器打开 http://127.0.0.1:5173/
+## 已知边界与未验证项
 
-# 2) 原型 Node QA 自测
-cd prototype/web
-node qa/selftest.js
+- `C` / `K` / `π` 与默认参数是可配置的**启发式**，尚未做真实用户效度研究、对照实验或长期留存验证；推荐只表示排序依据，不是对两个人关系的判断。
+- 关系动态中的 `A7` / `L7` 等行为信号依赖后续互动；v1 只使用结算快照，`π` 与 `g_d` 的在线学习未启用。
+- AI 鲸鱼是演示 / 冷启动工具，不是匹配算法的证据；DeepSeek API Key 只保存在本机 SQLite。
+- v1 与生产蓝图的偏差：HttpOnly Cookie 会话（非 JWT）、SQLite（非 PostgreSQL）、1.2s 轮询（非 WebSocket）、管理端触发的同步结算（非任务调度）、种子账号全部为 admin、默认开启演示登录。尚未做生产加固、多租户与安全审计。
 
-# 3) 算法参考实现测试（Python 3.12 标准库；无需 pip install / 网络）
-cd ../..
-python prototype/algo_ref/run_tests.py
+## 目录
 
-# 4) 自动化验收检查（会写入 docs/prototype/verification-report.md）
-python scripts/verify_prototype.py
+```text
+pi-love/
+├─ v1/                     # 可运行全栈：run.py、backend、engine、web、tests
+├─ prototype/              # 早期可点击原型与算法参考实现（历史保留）
+├─ docs/                   # 产品、契约、算法规格、Lab 与浏览器截图
+├─ scripts/                # 独立验收与原型验证脚本
+├─ pi-love-deck.html       # 项目讲解 Deck（单文件离线）
+├─ requirements.txt        # v1 运行依赖
+├─ start-v1.bat / start-lab.bat
+└─ AGENTS.md               # 协作约定
 ```
 
-演示账号、种子场景、约 6–8 分钟的演示点击路径见 [prototype/web/README.md](<prototype/web/README.md>) 第 2–3 节。
+## 文档
 
-## 协作
-
-- 提交规范、分支与 PR 流程见 [AGENTS.md](<AGENTS.md>)。
-- 本仓库中的原型代码用于验证产品流程与算法口径，不等同于最终生产实现。
+- [v1 运行与演示](<v1/README.md>)
+- [接口契约](<docs/v1/CONTRACT.md>)
+- [算法调试台契约](<docs/v1/LAB.md>)
+- [算法规格与参考实现说明](<docs/prototype/algorithm/algorithm-spec.md>)
+- [项目讲解 Deck](<pi-love-deck.html>)

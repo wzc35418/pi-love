@@ -33,6 +33,7 @@ python v1/run.py
 - 独立 QA 报告：[docs/v1/QA-REPORT.md](<docs/v1/QA-REPORT.md>)（§11 为 Lab + 固定面板）
 - Lead 最终验收报告：[docs/v1/verification-report.md](<docs/v1/verification-report.md>)（§8 为 v1.1；含真实 Edge headless 浏览器实测与截图）
 - 真实浏览器截图：[docs/v1/screenshots/](<docs/v1/screenshots/>)（固定面板、管理入口、Lab 画像/匹配/会话/抽取、移动端）
+- 项目讲解 Deck（单文件 HTML、DBH 风格、离线可播放）：[pi-love-deck.html](<pi-love-deck.html>)（←/→ 翻页，N 演者备注，F 全屏；第 5 页 3D 分层可拖拽旋转）
 
 > v1 不依赖 Docker / PostgreSQL / pip 安装（使用本机已有的 Starlette、uvicorn、Pydantic、httpx）；首次启动自动建 SQLite、seed 10 个演示账号并跑一次初始结算。不调用真实 LLM，默认本地确定性抽取；配 `PI_LOVE_LLM_*` 才启用 OpenAI-compatible provider。
 

@@ -10,7 +10,7 @@ if errorlevel 1 (
 )
 
 if not exist ".tmp" mkdir ".tmp"
-echo Running the independent v1 QA gate: 39 tests + 21 live checks...
+echo Running the independent v1 QA gate: 40 tests + 21 live checks...
 echo This uses temporary DBs and temporary ports; the default database is NOT touched.
 echo.
 python scripts\verify_v1.py --json .tmp\v1.1-qa-summary.json

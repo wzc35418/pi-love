@@ -1,0 +1,4 @@
+# Windows batch files must keep CRLF in the repository too;
+# cmd misparses LF-only multi-line blocks.
+*.bat -text
+*.cmd -text

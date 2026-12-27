@@ -22,8 +22,9 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Temporary demo captures
+# Temporary captures / logs
 *.tmp
+*.log
 
 # v1 local runtime / scratch
 v1/data/
@@ -33,8 +34,9 @@ v1/**/__pycache__/
 .pip-cache/
 .tmp/
 
-# Upstream watcher / DSH schedule generated reports (keep auto-pull working tree clean)
+# Local check reports
 docs/v1/upstream-watch/
 
-# Local play-package artifacts (generated zips / extracted demo folders)
+# Local demo package artifacts
 pi-love-play/
+pi-love-play.zip
